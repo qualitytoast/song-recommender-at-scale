@@ -275,38 +275,24 @@ def build_model(cfg, ds):
 
 @torch.no_grad()
 def rank_and_loss(model, X, N, Y, device, max_scores=2**26, lengths=None):
-    """For each window: the rank of its true next song among all songs (1 = top;
-    1 + songs scored strictly higher, as recsys.metrics.target_ranks) and its
-    cross-entropy loss. Computed on the device a chunk at a time, keeping only
-    ranks and losses, so the full (windows x catalog) score matrix never exists:
-    each chunk holds at most max_scores scores. lengths: real songs per row of X if
-    it is padded (data.window_inputs). Returns numpy (ranks, losses)."""
-    model.eval()
-    chunk = max(1, max_scores // model.output.out_features)
-    vectors, bias = model.output_vectors()  # once, not once per chunk
-    ranks, losses = [], []
-    for i in range(0, len(X), chunk):
-        y = torch.from_numpy(Y[i:i + chunk]).to(device)
-        n = None if lengths is None else torch.from_numpy(lengths[i:i + chunk]).to(device)
-        h = last_real(model.hidden_states(torch.from_numpy(X[i:i + chunk]).to(device),
-                                          torch.from_numpy(N[i:i + chunk]).to(device)), n)
-        logits = h @ vectors.T + bias
-        true = logits.gather(1, y[:, None])
-        ranks.append(((logits > true).sum(dim=1) + 1).cpu())
-        losses.append((torch.logsumexp(logits, dim=1) - true[:, 0]).cpu())
-    return torch.cat(ranks).numpy(), torch.cat(losses).numpy()
+    """For each window: the rank of its true next song Y among all songs and its cross-entropy loss, as
+    rank_targets with one target and no top songs. Returns numpy (ranks, losses)."""
+    ranks, losses, _ = rank_targets(model, X, N, Y[:, None], device, max_scores, lengths, k=0)
+    return ranks[:, 0], losses
 
 
 @torch.no_grad()
 def rank_targets(model, X, N, T, device, max_scores=2**26, lengths=None, k=10):
-    """For each case: the rank of each of its target songs T (cases, n) among all songs (1 = top, as
-    rank_and_loss; 0 where T is -1: no such target), the cross-entropy loss of its first target, and its top k
-    songs with its input songs left out (as served; k = 0: none, skipping the slow full-catalog top-k search).
-    Computed a chunk of cases at a time, like rank_and_loss. Returns numpy (ranks (cases, n), losses (cases,),
-    top (cases, k) or None)."""
+    """For each case: the rank of each of its target songs T (cases, n) among all songs (1 = top; 1 + songs scored
+    strictly higher, so ties go the true song's way; 0 where T is -1: no such target), the cross-entropy loss of its
+    first target, and its top k songs with its input songs left out (as served; k = 0: none, skipping the slow
+    full-catalog top-k search). Computed on the device a chunk of cases at a time, keeping only those, so the full
+    (cases x catalog) score matrix never exists: each chunk holds at most max_scores scores. lengths: real songs per
+    row of X if it is padded (data.window_inputs). Returns numpy (ranks (cases, n), losses (cases,), top (cases, k)
+    or None)."""
     model.eval()
     chunk = max(1, max_scores // model.output.out_features)
-    vectors, bias = model.output_vectors()
+    vectors, bias = model.output_vectors()  # once, not once per chunk
     ranks, losses, tops = [], [], []
     for i in range(0, len(X), chunk):
         x = torch.from_numpy(X[i:i + chunk]).to(device)
