@@ -85,8 +85,9 @@ def main():
         model.load_state_dict(torch.load(run_dir_for(args.config, args.seed) / "best.pt", weights_only=True)["model"])
         pick = np.sort(rng.choice(len(ds.test), args.queries, replace=False))  # a fixed sample of held-out windows
         vectors = song_vectors(model)
-        queries = query_vectors(model, ds.test.inputs[pick], ds.test.names[pick], device, lengths=ds.test.lengths[pick])
-        targets = ds.test.targets[pick]
+        sample = ds.test.take(pick)
+        queries = query_vectors(model, sample.inputs, sample.names, device, lengths=sample.lengths)
+        targets = sample.targets
         label = f"real_{Path(args.config).stem}_{len(vectors)}"
     latency_queries = queries[:args.latency_queries]
     print(f"{label}: {len(vectors):,} songs x {vectors.shape[1]} numbers | {len(queries):,} queries | top {args.k}",
