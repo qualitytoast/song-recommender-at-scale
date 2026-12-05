@@ -135,3 +135,31 @@ def test_any_length_windows_need_input_length_equal_to_context_length():
         DataConfig(**settings, input_length=20, windows="any_length")
     with pytest.raises(ValueError, match="windows"):
         DataConfig(**settings, input_length=10, windows="some")
+
+
+def test_unknown_optimizer_raises_when_the_config_loads(tmp_path):
+    path = tmp_path / "c.toml"
+    path.write_text("data_seed = 42\ntrain_seeds = [1]\n" + DATA.replace('optimizer = "sgd"', 'optimizer = "adamW"'))
+    with pytest.raises(ValueError, match="optimizer"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("old, new", [("test_split = 0.1", "test_split = 1.0"),
+                                      ("test_split = 0.1", "test_split = -0.1"),
+                                      ("ranker_split = 0.0", "ranker_split = 1.0")])
+def test_split_fractions_must_be_in_range(tmp_path, old, new):
+    path = tmp_path / "c.toml"
+    path.write_text("data_seed = 42\ntrain_seeds = [1]\n" + DATA.replace(old, new))
+    with pytest.raises(ValueError, match="split"):
+        load_config(path)
+
+
+def test_held_out_and_validation_must_leave_training_playlists():
+    from recsys.config import DataConfig
+    settings = dict(folder="d", max_playlists=10, min_playlist_len=4, min_freq=1, song_key="track_uri",
+                    vocab_from="train", context_length=10, input_length=10, validation="separate_playlists",
+                    val_size=0, genres_file="g.jsonl", val_max_windows=0, ranker_split=0.0, test_max_windows=0,
+                    windows="full")
+    DataConfig(**settings, test_split=0.1, val_split=0.1)  # fine
+    with pytest.raises(ValueError, match="left to train on"):
+        DataConfig(**settings, test_split=0.5, val_split=0.5)
