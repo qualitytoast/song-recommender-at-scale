@@ -1,12 +1,14 @@
-"""SongRecommender: v1's Transformer, rebuilt in PyTorch.
+"""SongRecommender, the retriever: a Transformer that reads a playlist and scores every song as its next one.
 
-Song IDs -> embeddings + position embeddings -> stacked Transformer blocks ->
-last position's vector -> a score for every song in the catalog.
+Song IDs (+ their artist, album, duration and genre vectors) + position embeddings -> stacked Transformer blocks
+-> the playlist vector h at the last real song -> song j's score h . (song j's output vector) + bias_j
+(output_vectors). The playlist side and the song side only meet in that dot product, which is what lets a search
+index find the top songs without scoring them all (recsys/search.py).
 
-Matches v1's model.py layer for layer. Two v1 behaviours are settings, so
-v1-matching runs keep reproducing:
-  - scale_attention=False: attention scores are NOT divided by sqrt(embed_dim)
-    (v1 quirk, see SelfAttention)
+It started as v1's model rebuilt layer for layer in PyTorch, then gained song features, the playlist name,
+causal attention (every-position training), inputs padded after their songs, a mask vector for augmentation and
+multi-token prediction heads. v1's two quirks are still settings, so v1-matching runs keep reproducing:
+  - scale_attention=False: attention scores are NOT divided by sqrt(embed_dim) (see SelfAttention)
   - init="v1": weights start from v1's init, not PyTorch's (see _init_like_v1)
 """
 import math
@@ -307,10 +309,9 @@ def rank_targets(model, X, N, T, device, max_scores=2**26, lengths=None, k=10):
 
 @torch.no_grad()
 def predict(model, X, N, device, batch_size=512):
-    """Logits for every row of X (numpy song IDs, with name word IDs N) as numpy, dropout off.
-
-    Runs in chunks: the full held-out logits would be 14,844 x 33,770 floats at once.
-    """
+    """Scores of every song for every row of X (numpy song IDs, with name word IDs N) as numpy, dropout off,
+    batch_size rows at a time. Holds the whole (rows x catalog) table, so only for small catalogs (the v1 check,
+    tests); ranking at scale uses rank_targets."""
     model.eval()
     chunks = [model(torch.from_numpy(X[i:i + batch_size]).to(device),
                     torch.from_numpy(N[i:i + batch_size]).to(device)).cpu()
