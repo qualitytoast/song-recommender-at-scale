@@ -5,8 +5,9 @@ import numpy as np
 
 from recsys.config import Config, DataConfig, ModelConfig
 from recsys.data import (any_length_cases, build_dataset, chunks_from_arrays, first_appearance_ids, load_playlists,
-                         make_chunks, make_windows, windows_from_arrays)
+                         windows_from_arrays)
 from recsys.mpd_store import build_store, is_store, load_store, playlists_from_store
+from reference_examples import make_chunks, make_windows
 
 
 def track(title, uri=None, artist="X", album="Y", ms=200_000):

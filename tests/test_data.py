@@ -5,10 +5,20 @@ import numpy as np
 import pytest
 
 from recsys.config import Config, DataConfig, ModelConfig
-from recsys.data import (artist_genre_ids, sample_validation, build_dataset, build_genre_vocab, build_vocab,
-                         build_word_vocab, duration_buckets, encode_names, load_artist_genres,
-                         load_playlists, make_chunks, make_windows, name_words, song_feature_ids,
-                         split_playlists)
+from recsys.data import (artist_genre_ids, build_dataset, build_genre_vocab, build_vocab, build_word_vocab,
+                         chunks_from_arrays, duration_buckets, encode_names, load_artist_genres, load_playlists,
+                         name_words, playlist_arrays, song_feature_ids, split_playlists, validation_keep,
+                         windows_from_arrays)
+
+
+def make_windows(playlists, track_to_id, context_length):
+    """windows_from_arrays for playlists given as lists of song keys."""
+    return windows_from_arrays(*playlist_arrays(playlists, track_to_id), context_length)
+
+
+def make_chunks(playlists, track_to_id, context_length):
+    """chunks_from_arrays for playlists given as lists of song keys."""
+    return chunks_from_arrays(*playlist_arrays(playlists, track_to_id), context_length)
 
 
 def write_slice(folder, name, playlists, names=None):
@@ -353,12 +363,10 @@ def test_chunks_contain_every_full_window_target(tmp_path):
 
 
 def test_validation_sample_is_a_fixed_subset_in_order():
-    X, Y, N = np.arange(100).reshape(50, 2), np.arange(50), np.arange(50)[:, None]
-    a, b = sample_validation(X, Y, N, 10, seed=42), sample_validation(X, Y, N, 10, seed=42)
-    assert len(a[1]) == 10 and all(np.array_equal(x, y) for x, y in zip(a, b))  # same sample every run
-    assert np.all(np.diff(a[1]) > 0)                                            # original order kept
-    np.testing.assert_array_equal(a[0], X[a[1]])                                 # rows stay together
-    assert sample_validation(X, Y, N, 0, seed=42)[1] is Y                        # 0 = all
+    keep = validation_keep(50, 10, seed=42)
+    assert len(keep) == 10 and np.array_equal(keep, validation_keep(50, 10, seed=42))  # same sample every run
+    assert np.all(np.diff(keep) > 0)                                                     # original order kept
+    assert validation_keep(50, 0, seed=42) is None and validation_keep(50, 50, seed=42) is None  # all
 
 
 def test_a_missing_genres_file_fails_before_any_data_is_read():
