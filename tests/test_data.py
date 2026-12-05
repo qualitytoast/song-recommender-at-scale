@@ -1,6 +1,8 @@
 import json
+from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from recsys.config import Config, DataConfig, ModelConfig
 from recsys.data import (artist_genre_ids, sample_validation, build_dataset, build_genre_vocab, build_vocab,
@@ -360,8 +362,6 @@ def test_validation_sample_is_a_fixed_subset_in_order():
 
 
 def test_a_missing_genres_file_fails_before_any_data_is_read():
-    from types import SimpleNamespace
-    from recsys.data import build_dataset
     cfg = SimpleNamespace(data=SimpleNamespace(genres_file="no/such/genres.jsonl", folder="no/such/folder"),
                           model=SimpleNamespace(features=["artist", "genre"]))
     with pytest.raises(FileNotFoundError, match="genres_file"):
