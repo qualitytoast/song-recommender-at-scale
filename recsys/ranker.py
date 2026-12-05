@@ -511,20 +511,22 @@ def feature_fn(featurizer, short_ids, short_scores, histories, rows, device, nei
     return features
 
 
+def shortlist_set(cases):
+    """A data.Cases as one set of cached_shortlists: (inputs, names, targets, lengths)."""
+    return cases.inputs, cases.names, cases.targets, cases.lengths
+
+
 def ranker_validation(rc, ds):
-    """The ranker's validation windows, the first rc.val_windows of the retriever's validation
-    sample (val_set "retriever") or of the windows outside it (val_set "separate"):
-    (X, N, Y, XI, LI, histories)."""
+    """The ranker's validation cases (a data.Cases): the first rc.val_windows of the retriever's validation sample
+    (val_set "retriever", ds.val) or of the cases outside it (val_set "separate", ds.rval)."""
     if rc.val_set == "retriever":
-        arrays = (ds.X_val, ds.N_val, ds.Y_val, ds.XI_val, ds.LI_val, ds.H_val)
-    elif ds.Y_rval is None or len(ds.Y_rval) == 0:
+        cases = ds.val
+    elif ds.rval is None or len(ds.rval) == 0:
         raise ValueError("val_set = \"separate\" needs validation windows outside the retriever's sample "
                          "(val_max_windows below the number of validation windows)")
     else:
-        arrays = (ds.X_rval, ds.N_rval, ds.Y_rval, ds.XI_rval, ds.LI_rval, ds.H_rval)
-    v = slice(0, rc.val_windows)
-    X, N, Y, XI, LI, (songs, begin, end) = arrays
-    return X[v], N[v], Y[v], XI[v], LI[v], (songs, begin[v], end[v])
+        cases = ds.rval
+    return cases.take(slice(0, rc.val_windows))
 
 
 @torch.no_grad()
@@ -602,27 +604,27 @@ def train_ranker(config_path, seed):
     device = pick_device()
     cfg, ds, retriever = load_retriever(rc, seed, device)
     start = time.perf_counter()
-    X_val, N_val, Y_val, XI_val, LI_val, H_val = ranker_validation(rc, ds)
+    val = ranker_validation(rc, ds)
     vectors = song_vectors(retriever)
     ((train_ids, train_scores, train_true), (val_ids, val_scores, val_true)), from_cache = cached_shortlists(
         rc, run_dir_for(rc.retriever, seed) / "best.pt", retriever, vectors, device,
-        [(ds.XI_rank, ds.N_rank, ds.Y_rank, ds.LI_rank), (XI_val, N_val, Y_val, LI_val)])
+        [shortlist_set(ds.rank), shortlist_set(val)])
     # Right songs: each window's next one, or its next target_songs (case_targets); a window is trained on if
     # its shortlist holds at least one (train_windows "in_shortlist") or always ("all": its next song counts
     # whether shortlisted or not, with its own retriever score, as with_negatives does).
     # With multi-token heads, each example also holds the songs further ahead they score (slots: S).
     S = rc.songs_ahead
-    T_rank = case_targets(ds.Y_rank, ds.H_rank, ds.O_rank, S)
+    T_rank = case_targets(ds.rank.targets, ds.rank.histories, ds.rank.offsets, S)
     shortlisted_targets = targets_valid(train_ids, T_rank)
     in_list = shortlisted_targets[:, 0]
     every = rc.train_windows == "all"
-    rows = (np.arange(len(ds.Y_rank)) if every
+    rows = (np.arange(len(ds.rank)) if every
             else np.flatnonzero(shortlisted_targets[:, :rc.target_songs].any(axis=1)))
-    X_tr, N_tr, Y_tr = ds.X_rank[rows], ds.N_rank[rows], ds.Y_rank[rows]
+    X_tr, N_tr, Y_tr = ds.rank.context[rows], ds.rank.names[rows], ds.rank.targets[rows]
     T_tr = T_rank[rows]
     V_tr = shortlisted_targets[rows] | (every & (np.arange(S) == 0))[None, :]
     any_length = rc.windows == "any_length"  # contexts are then padded after their real songs
-    L_tr, L_val = (ds.LI_rank[rows], LI_val) if any_length else (None, None)
+    L_tr, L_val = (ds.rank.lengths[rows], val.lengths) if any_length else (None, None)
     train_ids, train_scores, train_true = train_ids[rows], train_scores[rows], train_true[rows]
     weights = torch.from_numpy(target_weights(rc.target_songs, rc.target_decay)).float()
     # Each head's loss: (weights over the S slots, the head's own weight). The usual head: its target_songs goal;
@@ -634,10 +636,9 @@ def train_ranker(config_path, seed):
     step_songs = torch.from_numpy(target_weights(rc.predict_songs, rc.predict_songs_decay)).float()
     head_losses = [(head_weights(0, rc.target_songs, weights), 1.0)] + [
         (head_weights(h, rc.predict_songs, step_songs), rc.predict_decay ** h) for h in range(1, rc.predict_steps)]
-    val_cases = ScoredCases(ds, XI_val, N_val, Y_val, LI_val, H_val, ds.O_val, rc.target_songs, rc.target_decay,
-                            device, columns=10)
+    val_cases = ScoredCases(ds, val, rc.target_songs, rc.target_decay, device, columns=10)
     T_val = val_cases.T[:, :rc.target_songs]  # the right songs of its training loss
-    print(f"{run_dir} | {len(ds.Y_rank):,} ranker windows ({len(rows):,} trained on), {len(Y_val):,} val windows | "
+    print(f"{run_dir} | {len(ds.rank):,} ranker windows ({len(rows):,} trained on), {len(val):,} val windows | "
           f"shortlists ({rc.search_name()}{', cached' if from_cache == 2 else ''}) in "
           f"{time.perf_counter() - start:.0f}s | train recall@{rc.shortlist} {in_list.mean():.1%}", flush=True)
 
@@ -667,22 +668,23 @@ def train_ranker(config_path, seed):
     T, V = torch.from_numpy(T_tr), torch.from_numpy(V_tr)
     lengths = None if L_tr is None else torch.from_numpy(L_tr)
     short_ids, short_scores, true_scores = (torch.from_numpy(a) for a in (train_ids, train_scores, train_true))
-    train_nbrs = window_neighbours(featurizer, ds, retriever, ds.XI_rank[rows], N_tr, ds.LI_rank[rows], device)
-    val_nbrs = window_neighbours(featurizer, ds, retriever, XI_val, N_val, LI_val, device)
-    train_features = feature_fn(featurizer, train_ids, train_scores, ds.H_rank, rows, device, train_nbrs, L_tr)
-    val_features = feature_fn(featurizer, val_ids, val_scores, H_val, np.arange(len(Y_val)), device, val_nbrs, L_val)
+    train_nbrs = window_neighbours(featurizer, ds, retriever, ds.rank.inputs[rows], N_tr, ds.rank.lengths[rows], device)
+    val_nbrs = window_neighbours(featurizer, ds, retriever, val.inputs, val.names, val.lengths, device)
+    train_features = feature_fn(featurizer, train_ids, train_scores, ds.rank.histories, rows, device, train_nbrs, L_tr)
+    val_features = feature_fn(featurizer, val_ids, val_scores, val.histories, np.arange(len(val)), device, val_nbrs,
+                              L_val)
     # Validation loss: the training loss on validation windows of the kind trained on (all, or
     # those with the true song shortlisted), their negatives drawn once (own generator, so
     # training's draws don't change) and reused at every check.
     val_shortlisted = targets_valid(val_ids, T_val)
-    loss_rows = np.arange(len(Y_val)) if every else np.flatnonzero(val_shortlisted.any(axis=1))
+    loss_rows = np.arange(len(val)) if every else np.flatnonzero(val_shortlisted.any(axis=1))
     next_only = every & (np.arange(rc.target_songs) == 0)  # training on every window: its next song always counts
     val_valid = torch.from_numpy(val_shortlisted[loss_rows] | next_only[None, :])
     val_cands, val_base = (t.numpy() for t in with_targets(
         *(torch.from_numpy(a[loss_rows]) for a in (val_ids, val_scores, val_true, T_val)), rc.negatives,
         torch.Generator().manual_seed(seed + 4_000_000), rc.negatives_from))
     loss_lengths = None if L_val is None else L_val[loss_rows]
-    loss_features = feature_fn(featurizer, val_ids[loss_rows], val_scores[loss_rows], H_val, loss_rows, device,
+    loss_features = feature_fn(featurizer, val_ids[loss_rows], val_scores[loss_rows], val.histories, loss_rows, device,
                                None if val_nbrs is None else val_nbrs[loss_rows], loss_lengths)
     if featurizer is not None:  # standardize the extra inputs with a fixed sample of training examples
         sample = np.sort(np.random.RandomState(seed).choice(len(Y_tr), min(20000, len(Y_tr)), replace=False))
@@ -705,12 +707,14 @@ def train_ranker(config_path, seed):
         if not math.isfinite(train_loss):
             raise FloatingPointError(f"Ranker training loss became {train_loss} by check {check}.")
         train_seconds, val_start = time.perf_counter() - interval_start, time.perf_counter()
-        reranked = rerank(ranker, X_val, N_val, val_ids, val_scores, device, features=val_features, lengths=L_val)
+        reranked = rerank(ranker, val.context, val.names, val_ids, val_scores, device, features=val_features,
+                          lengths=L_val)
         ranks = final_target_ranks(reranked, val_ids, val_cases.T)
         result = score(ranks[:, 0])  # the next song
         playlist = val_cases.summary(ranks, top_songs(reranked, val_ids))
         ndcg = playlist["ndcg@10"]  # over the right songs it trains on: what early stopping uses
-        sampled = torch.from_numpy(rerank(ranker, X_val[loss_rows], N_val[loss_rows], val_cands, val_base, device,
+        sampled = torch.from_numpy(rerank(ranker, val.context[loss_rows], val.names[loss_rows], val_cands, val_base,
+                                          device,
                                           features=loss_features, lengths=loss_lengths))
         val_loss = targets_loss(sampled, val_valid, weights).item()
         val_seconds = time.perf_counter() - val_start
@@ -808,9 +812,10 @@ def retriever_exact_score(rc, seed, ds, retriever, device, scored, all_held_out=
     path = run_dir / eval_file(all_held_out, windows)
     if path.exists() and path.stat().st_mtime >= (run_dir / "best.pt").stat().st_mtime:
         saved = json.loads(path.read_text()).get("full held-out")
-        if saved and saved["n"] == len(ds.Y_test) and f"recall@{rc.shortlist}" in saved:
+        if saved and saved["n"] == len(ds.test) and f"recall@{rc.shortlist}" in saved:
             return {**saved, "from": str(path)}
-    return scored(rank_and_loss(retriever, ds.XI_test, ds.N_test, ds.Y_test, device, lengths=ds.LI_test)[0])
+    test = ds.test
+    return scored(rank_and_loss(retriever, test.inputs, test.names, test.targets, device, lengths=test.lengths)[0])
 
 
 def evaluate_ranker(config_path, seed, all_held_out=False, windows=None):
@@ -827,8 +832,8 @@ def evaluate_ranker(config_path, seed, all_held_out=False, windows=None):
     longest = cfg.data.input_length
     start = time.perf_counter()
     vectors = song_vectors(retriever)
-    X_val, N_val, Y_val, XI_val, LI_val, H_val = ranker_validation(rc, ds)
-    sets = [(ds.XI_test, ds.N_test, ds.Y_test, ds.LI_test), (XI_val, N_val, Y_val, LI_val)]
+    val = ranker_validation(rc, ds)
+    sets = [shortlist_set(ds.test), shortlist_set(val)]
     ((ids, scores, _), (val_ids, val_scores, _)), from_cache = cached_shortlists(
         rc, run_dir_for(rc.retriever, seed) / "best.pt", retriever, vectors, device, sets)
     search_seconds = time.perf_counter() - start
@@ -839,22 +844,21 @@ def evaluate_ranker(config_path, seed, all_held_out=False, windows=None):
     check_vocab(checkpoint, ds.vocab, run_dir / "best.pt")
     ranker.load_state_dict(checkpoint["model"])
     rerank_start = time.perf_counter()
-    lengths, val_lengths = (ds.LI_test, LI_val) if any_length else (None, None)
-    nbrs = window_neighbours(featurizer, ds, retriever, ds.XI_test, ds.N_test, ds.LI_test, device)
-    features = feature_fn(featurizer, ids, scores, ds.H_test, np.arange(len(ds.Y_test)), device, nbrs, lengths)
-    reranked = rerank(ranker, ds.X_test, ds.N_test, ids, scores, device, features=features, lengths=lengths)
+    lengths, val_lengths = (ds.test.lengths, val.lengths) if any_length else (None, None)
+    nbrs = window_neighbours(featurizer, ds, retriever, ds.test.inputs, ds.test.names, ds.test.lengths, device)
+    features = feature_fn(featurizer, ids, scores, ds.test.histories, np.arange(len(ds.test)), device, nbrs,
+                          lengths)
+    reranked = rerank(ranker, ds.test.context, ds.test.names, ids, scores, device, features=features, lengths=lengths)
     rerank_seconds = time.perf_counter() - rerank_start
-    cases = ScoredCases(ds, ds.XI_test, ds.N_test, ds.Y_test, ds.LI_test, ds.H_test, ds.O_test, rc.target_songs,
-                        rc.target_decay, device, columns=10)
+    cases = ScoredCases(ds, ds.test, rc.target_songs, rc.target_decay, device, columns=10)
     all_ranks = final_target_ranks(reranked, ids, cases.T)
     ranks = all_ranks[:, 0]
-    val_nbrs = window_neighbours(featurizer, ds, retriever, XI_val, N_val, LI_val, device)
-    val_features = feature_fn(featurizer, val_ids, val_scores, H_val, np.arange(len(Y_val)), device, val_nbrs,
+    val_nbrs = window_neighbours(featurizer, ds, retriever, val.inputs, val.names, val.lengths, device)
+    val_features = feature_fn(featurizer, val_ids, val_scores, val.histories, np.arange(len(val)), device, val_nbrs,
                               val_lengths)
-    val_reranked = rerank(ranker, X_val, N_val, val_ids, val_scores, device, features=val_features,
+    val_reranked = rerank(ranker, val.context, val.names, val_ids, val_scores, device, features=val_features,
                           lengths=val_lengths)
-    val_cases = ScoredCases(ds, XI_val, N_val, Y_val, LI_val, H_val, ds.O_val, rc.target_songs, rc.target_decay,
-                            device, columns=10)
+    val_cases = ScoredCases(ds, val, rc.target_songs, rc.target_decay, device, columns=10)
     val_all_ranks = final_target_ranks(val_reranked, val_ids, val_cases.T)
     val_ranks = val_all_ranks[:, 0]
     retriever_all_ranks = final_target_ranks(scores, ids, cases.T)  # its own order within its shortlist
@@ -870,7 +874,7 @@ def evaluate_ranker(config_path, seed, all_held_out=False, windows=None):
         results["retriever alone, exact search"] = retriever_exact_score(rc, seed, ds, retriever, device, scored,
                                                                          all_held_out, windows)
     if any_length:  # the cases with every song an input can hold: the old full windows
-        full = ds.LI_test == longest
+        full = ds.test.lengths == longest
         results[f"{pair}, {longest} songs"] = scored(ranks[full])
         results[f"retriever alone, {longest} songs"] = scored(retriever_ranks[full])
     results["validation: retriever + ranker"] = {**scored(val_ranks), **playlist_scores(
@@ -878,10 +882,10 @@ def evaluate_ranker(config_path, seed, all_held_out=False, windows=None):
     val_alone = final_target_ranks(val_scores, val_ids, val_cases.T)
     results["validation: retriever alone"] = {**scored(val_alone[:, 0]), **playlist_scores(
         val_cases, val_alone, val_ids[:, :10])}
-    results.update({"most-popular": scored(popularity_ranks(pop, ds.Y_test)),
+    results.update({"most-popular": scored(popularity_ranks(pop, ds.test.targets)),
                     "search_seconds": round(search_seconds, 1), "rerank_seconds": round(rerank_seconds, 1),
                     "total_seconds": round(time.perf_counter() - start, 1)})
-    print(f"\n{run_dir}/best.pt (check {checkpoint['check']}) | held-out {len(ds.Y_test):,} windows | "
+    print(f"\n{run_dir}/best.pt (check {checkpoint['check']}) | held-out {len(ds.test):,} windows | "
           f"shortlists ({rc.search_name()}{', cached' if from_cache else ''}) {search_seconds:.0f}s | "
           f"reranking {rerank_seconds:.0f}s")
     print(f"{'':34}{'NDCG@10':>10}{'hits@1':>9}{'hits@5':>9}{'hits@10':>9}{f'top {rc.shortlist}':>10}")

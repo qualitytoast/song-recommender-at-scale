@@ -37,8 +37,8 @@ def test_a_listenbrainz_store_loads_with_its_own_user_split(tmp_path):
     lengths = np.diff(store.playlist_offsets)
     assert len(ds.fit_songs) == lengths[side == 0].sum()       # the retriever's users' sessions only
     assert ds.fit_offsets[-1] == len(ds.fit_songs)
-    assert len(ds.O_val) - 1 == (side == 2).sum() and len(ds.O_test) - 1 == (side == 3).sum()
-    assert len(ds.O_rank) - 1 == (side == 1).sum()
+    assert len(ds.val.offsets) - 1 == (side == 2).sum() and len(ds.test.offsets) - 1 == (side == 3).sum()
+    assert len(ds.rank.offsets) - 1 == (side == 1).sum()
     assert set(ds.vocab) <= set(store.track_uris) and len(ds.vocab) == 6
     assert ds.song_features["duration"][1] == DURATION_BUCKETS + 1
     # every vocab artist is in the store's genre file (loading fails otherwise); a genre only becomes an input once

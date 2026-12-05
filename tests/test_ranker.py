@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import torch
 
+from recsys.data import Cases
 from recsys.model import SongRecommender
 from recsys.ranker import (MISSED, CandidateRanker, build_shortlists, check_vocab, final_ranks, sample_negatives,
                            song_search, with_negatives)
@@ -253,6 +254,12 @@ def test_shortlist_cache_key_changes_with_anything_that_decides_the_shortlists()
         assert other != base
 
 
+def held_out(n):
+    """n held-out cases: only their number matters to retriever_exact_score's reuse check."""
+    return Cases(context=None, targets=np.zeros(n), names=None, inputs=None, lengths=None, histories=None,
+                 offsets=None)
+
+
 def test_the_retrievers_own_exact_score_is_reused_only_when_it_fits(tmp_path, monkeypatch):
     import json
     import os
@@ -265,13 +272,13 @@ def test_the_retrievers_own_exact_score_is_reused_only_when_it_fits(tmp_path, mo
     (run / "eval.json").write_text(json.dumps({"full held-out": saved}))
     monkeypatch.setattr(ranker_module, "rank_and_loss", lambda *a, **k: (np.ones(5, dtype=int), None))
     rc = SimpleNamespace(retriever="configs/retriever_5k_x.toml", shortlist=100)
-    ds = SimpleNamespace(Y_test=np.zeros(5), XI_test=None, N_test=None, LI_test=None)
+    ds = SimpleNamespace(test=held_out(5))
     scored = lambda ranks: {"computed": True}
     got = ranker_module.retriever_exact_score(rc, 1, ds, None, "cpu", scored)
     assert got["ndcg@10"] == 0.5 and got["from"].endswith("eval.json")      # reused
-    ds.Y_test = np.zeros(6)                                                  # different windows
+    ds.test = held_out(6)                                                    # different windows
     assert ranker_module.retriever_exact_score(rc, 1, ds, None, "cpu", scored) == {"computed": True}
-    ds.Y_test = np.zeros(5)
+    ds.test = held_out(5)
     os.utime(run / "eval.json", (1, 1))                                      # older than the checkpoint
     assert ranker_module.retriever_exact_score(rc, 1, ds, None, "cpu", scored) == {"computed": True}
 
@@ -287,7 +294,7 @@ def test_a_full_held_out_evaluation_reads_the_retrievers_full_held_out_score(tmp
     (run / "eval_all.json").write_text(json.dumps({"full held-out": {"n": 8, "ndcg@10": 0.4, "recall@100": 0.8}}))
     monkeypatch.setattr(ranker_module, "rank_and_loss", lambda *a, **k: (np.ones(8, dtype=int), None))
     rc = SimpleNamespace(retriever="configs/retriever_5k_x.toml", shortlist=100)
-    ds = SimpleNamespace(Y_test=np.zeros(8), XI_test=None, N_test=None, LI_test=None)
+    ds = SimpleNamespace(test=held_out(8))
     got = ranker_module.retriever_exact_score(rc, 1, ds, None, "cpu", lambda r: {"computed": True}, all_held_out=True)
     assert got["ndcg@10"] == 0.4 and got["from"].endswith("eval_all.json")
 

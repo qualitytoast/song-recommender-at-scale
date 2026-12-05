@@ -207,8 +207,8 @@ def test_separate_validation_comes_from_its_own_playlists(tmp_path):
     playlists, _ = load(tmp_path, max_playlists=20)
     _, val, held_out = split_playlists(playlists, 0.1, 0.1, seed=42)
     ids = {t: i for i, t in enumerate(ds.vocab)}
-    np.testing.assert_array_equal(ds.X_val, make_windows(val, ids, 2)[0])
-    np.testing.assert_array_equal(ds.X_test, make_windows(held_out, ids, 2)[0])
+    np.testing.assert_array_equal(ds.val.context, make_windows(val, ids, 2)[0])
+    np.testing.assert_array_equal(ds.test.context, make_windows(held_out, ids, 2)[0])
 
 
 def test_song_features_map_each_vocab_song_to_its_artist_and_album(tmp_path):
@@ -227,7 +227,7 @@ def test_song_features_map_each_vocab_song_to_its_artist_and_album(tmp_path):
 def test_held_out_prefix_validation_is_first_held_out_windows(tmp_path):
     write_tiny_mpd(tmp_path)
     ds = build_dataset(tiny_config(tmp_path, "all", "held_out_prefix", 0.0, val_size=2))
-    np.testing.assert_array_equal(ds.X_val, ds.X_test[:2])
+    np.testing.assert_array_equal(ds.val.context, ds.test.context[:2])
 
 
 # --- playlist names ---
@@ -266,7 +266,7 @@ def test_each_window_gets_its_own_playlists_name(tmp_path):
     write_slice(tmp_path, "mpd.slice.0-19.json", playlists, names)
     ds = build_dataset(tiny_config(tmp_path, "train", "separate_playlists", 0.1))
     ids = {t: i for i, t in enumerate(ds.vocab)}
-    for X, Y, N in [(ds.X_train, ds.Y_train, ds.N_train), (ds.X_test, ds.Y_test, ds.N_test)]:
+    for X, Y, N in [(ds.X_train, ds.Y_train, ds.N_train), (ds.test.context, ds.test.targets, ds.test.names)]:
         for x, y, n in zip(X, Y, N):
             run = list(x) + [y]  # window + target: 3 consecutive songs in its playlist
             homes = [k for k, p in enumerate(playlists)

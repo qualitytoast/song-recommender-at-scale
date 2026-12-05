@@ -189,54 +189,63 @@ def artist_genre_ids(artist_genres, artist_uris, genre_to_id, per_artist):
 
 
 @dataclass
+class Cases:
+    """One split's cases (validation, held-out, the ranker's training or validation): each case is a playlist so
+    far and the song that comes next. Row i of every array is case i."""
+    context: np.ndarray    # (n, context_length) the songs right before each target, which the ranker reads
+                           # (any-length cases: padded with 0 after the real songs; the same array as inputs)
+    targets: np.ndarray    # (n,) the song after them
+    names: np.ndarray      # (n, width) word IDs of the case's playlist name (0 = padding)
+    inputs: np.ndarray     # (n, input_length) what the retriever reads: the context and the songs before it, up to
+                           # input_length, padded with 0 after the real songs (window_inputs); with input_length =
+                           # context_length, the same array as context
+    lengths: np.ndarray    # (n,) how many songs of each row of inputs are real
+    histories: tuple       # (songs, begin, end): case i's playlist so far is songs[begin[i]:end[i]], so its target
+                           # is songs[end[i]] (window_histories); the ranker's whole-playlist features read these
+    offsets: np.ndarray    # where each playlist starts in histories' songs, plus the end: where a case's playlist
+                           # stops, for the songs after its target (next_targets, last_positions)
+
+    def __len__(self):
+        return len(self.targets)
+
+    def take(self, rows):
+        """These cases at rows only (an index array or a slice), in that order."""
+        songs, begin, end = self.histories
+        context = self.context[rows]
+        inputs = context if self.inputs is self.context else self.inputs[rows]
+        return Cases(context, self.targets[rows], self.names[rows], inputs, self.lengths[rows],
+                     (songs, begin[rows], end[rows]), self.offsets)
+
+
+@dataclass
 class Dataset:
     vocab: list           # vocab[i] is the key (title or URI) of song i
     names: list           # names[i] is the track name of song i, for display
     song_features: dict   # {"artist": (ids, count), ...}: per-song feature IDs, see song_feature_ids
     artist_uris: list     # artist_uris[a] is the Spotify URI of artist ID a
     artist_names: list    # artist_names[a] is its name, for display
-    X_train: np.ndarray   # (n, context_length) song IDs; None with the every-position objective, which
-                          # trains on Xc_train instead (see last_position_inputs_needed)
-    Y_train: np.ndarray   # (n,) next-song IDs
-    X_val: np.ndarray     # used for early stopping
-    Y_val: np.ndarray
-    X_test: np.ndarray    # held-out set the final numbers are reported on
-    Y_test: np.ndarray
     name_words: list      # name_words[i] is the word with ID i + 1 (0 is padding)
+    # The retriever's training playlists (the ranker's "part-A playlists", as opposed to its own part-B ones):
+    X_train: np.ndarray   # (n, context_length) windows of them; None with the every-position objective, which
+                          # trains on Xc_train instead (see last_position_inputs_needed)
+    Y_train: np.ndarray   # (n,) each window's next song (kept for the most-popular baseline)
     N_train: np.ndarray   # (n, width) word IDs of each window's playlist name (None as for X_train)
-    N_val: np.ndarray
-    N_test: np.ndarray
-    Xc_train: np.ndarray = None   # every-position training chunks, see chunks_from_arrays: inputs,
-    Yc_train: np.ndarray = None   # targets (-100 = padding),
-    Nc_train: np.ndarray = None   # and name word IDs of each chunk's playlist
-    X_rank: np.ndarray = None     # windows from the ranker's playlists (data.ranker_split),
-    Y_rank: np.ndarray = None     # which the retriever never trains on
-    N_rank: np.ndarray = None
-    genre_names: list = None      # genre_names[i] is the genre with ID i + 1 (0 is padding)
+    Xc_train: np.ndarray  # every-position training chunks, see chunks_from_arrays: inputs,
+    Yc_train: np.ndarray  # targets (-100 = padding),
+    Nc_train: np.ndarray  # and name word IDs of each chunk's playlist
+    Gc_train: np.ndarray  # (chunks,) where each chunk's first song is in fit_songs: its songs and the ones after
+                          # it, for training on the next several songs (chunk_targets)
+    fit_songs: np.ndarray    # those playlists concatenated: vocab IDs, -1 = outside the vocab;
+    fit_offsets: np.ndarray  # where each playlist starts in fit_songs, plus the end
+    val: Cases            # validation: picks the retriever's best check (a fixed sample of val_max_windows)
+    test: Cases           # held-out: the final numbers (a fixed sample of test_max_windows)
+    rank: Cases           # the ranker's training cases, from the ranker's playlists (data.ranker_split), which
+                          # the retriever never trains on
+    rval: Cases           # the ranker's validation cases: validation cases outside val's sample
+                          # (ranker_validation_keep), so the cases that picked the retriever's checkpoint don't
+                          # also judge the ranker
+    genre_names: list = None        # genre_names[i] is the genre with ID i + 1 (0 is padding)
     song_genres: np.ndarray = None  # (vocab_size, GENRES_PER_ARTIST) genre IDs of each song's artist
-    fit_songs: np.ndarray = None    # the retriever's training playlists (the ranker's "part-A playlists",
-                                    # as opposed to its own part-B ones), concatenated: vocab IDs, -1 = outside
-    fit_offsets: np.ndarray = None  # the vocab; where each playlist starts in fit_songs, plus the end
-    H_rank: tuple = None  # (songs, begin, end) for the X_rank windows: window w's playlist up to and
-    H_val: tuple = None   # including its context songs is songs[begin[w]:end[w]] (window_histories);
-    H_test: tuple = None  # used by the ranker's whole-playlist inputs
-    XI_val: np.ndarray = None   # the retriever's input for each X_val window (window_inputs): its context
-    LI_val: np.ndarray = None   # songs and those before them, (n, input_length) padded with 0 after the
-    XI_test: np.ndarray = None  # real songs; LI_* how many songs are real. With input_length =
-    LI_test: np.ndarray = None  # context_length, XI_* is X_* itself
-    XI_rank: np.ndarray = None
-    LI_rank: np.ndarray = None
-    Gc_train: np.ndarray = None  # (chunks,) where each training chunk's first song is in fit_songs: its songs and
-                                 # the ones after it, for training on the next several songs (chunk_targets)
-    O_val: np.ndarray = None     # where each playlist starts in H_val's songs (also H_rval's), H_test's and
-    O_test: np.ndarray = None    # H_rank's, plus the end: where a case's playlist stops, for the songs after
-    O_rank: np.ndarray = None    # its target (next_targets, last_positions)
-    X_rval: np.ndarray = None   # the ranker's validation windows: validation windows outside the
-    Y_rval: np.ndarray = None   # retriever's sample (ranker_validation_keep), so the windows that picked
-    N_rval: np.ndarray = None   # the retriever's checkpoint don't also judge the ranker
-    H_rval: tuple = None
-    XI_rval: np.ndarray = None
-    LI_rval: np.ndarray = None
     song_duration_ms: np.ndarray = None  # (vocab_size,) each song's length in milliseconds
 
 
@@ -340,22 +349,22 @@ def examples_from_splits(cfg, encoded, fit, rank, val, held_out):
     X_test, Y_test, N_test, H_test = sample_held_out(X_test, Y_test, N_test, H_test, d.test_max_windows,
                                                      cfg.data_seed)
 
-    # Any-length cases' inputs are X itself (one array, not a copy: ~1.4 GB at 1M), with lengths from
-    # their histories.
-    inputs = ((lambda X, H: (X, inputs_from_histories(H, d.input_length)[1])) if d.windows == "any_length"
-              else (lambda X, H: window_inputs(X, H, d.input_length)))
-    (XI_val, LI_val), (XI_test, LI_test), (XI_rank, LI_rank), (XI_rval, LI_rval) = (
-        inputs(X, H) for X, H in ((X_val, H_val), (X_test, H_test), (X_rank, H_rank), (X_rval, H_rval)))
+    def cases_with_inputs(X, Y, N, H, offsets):
+        """Cases, with the retriever's inputs: any-length cases' inputs are X itself (one array, not a copy:
+        ~1.4 GB at 1M) with lengths from their histories; otherwise window_inputs."""
+        if d.windows == "any_length":
+            inputs, lengths = X, inputs_from_histories(H, d.input_length)[1]
+        else:
+            inputs, lengths = window_inputs(X, H, d.input_length)
+        return Cases(X, Y, N, inputs, lengths, H, offsets)
 
     return dict(X_train=X_train, Y_train=Y_train, N_train=N_train,
                 Xc_train=Xc_train, Yc_train=Yc_train, Nc_train=encoded[fit_idx][Pc_train], Gc_train=Gc_train,
                 fit_songs=fit_songs, fit_offsets=fit_offsets,
-                X_val=X_val, Y_val=Y_val, N_val=N_val, H_val=H_val, XI_val=XI_val, LI_val=LI_val, O_val=val_offsets,
-                X_test=X_test, Y_test=Y_test, N_test=N_test, H_test=H_test, XI_test=XI_test, LI_test=LI_test,
-                O_test=test_offsets,
-                X_rank=X_rank, Y_rank=Y_rank, N_rank=encoded[rank_idx][P_rank], H_rank=H_rank, XI_rank=XI_rank,
-                LI_rank=LI_rank, O_rank=rank_offsets,
-                X_rval=X_rval, Y_rval=Y_rval, N_rval=N_rval, H_rval=H_rval, XI_rval=XI_rval, LI_rval=LI_rval)
+                val=cases_with_inputs(X_val, Y_val, N_val, H_val, val_offsets),
+                test=cases_with_inputs(X_test, Y_test, N_test, H_test, test_offsets),
+                rank=cases_with_inputs(X_rank, Y_rank, encoded[rank_idx][P_rank], H_rank, rank_offsets),
+                rval=cases_with_inputs(X_rval, Y_rval, N_rval, H_rval, val_offsets))
 
 
 def validation_keep(n, max_windows, seed):
@@ -702,4 +711,4 @@ if __name__ == "__main__":
     ap.add_argument("--config", required=True)
     ds = build_dataset(load_config(ap.parse_args().config))
     print(f"songs {len(ds.vocab):,} | train {len(ds.Y_train):,} | "
-          f"validation {len(ds.X_val):,} | held-out {len(ds.X_test):,}")
+          f"validation {len(ds.val):,} | held-out {len(ds.test):,}")

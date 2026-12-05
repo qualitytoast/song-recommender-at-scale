@@ -47,9 +47,9 @@ def main():
     device = pick_device()
     cfg, ds, retriever = load_retriever(rc, args.seed, device, all_held_out=True)
     length = cfg.data.context_length
-    songs, begin, _ = ds.H_test
-    rows = playlist_starts(ds.H_test, length)
-    first, names = begin[rows], ds.N_test[rows]  # each playlist's first song in songs; its name's words
+    songs, begin, _ = ds.test.histories
+    rows = playlist_starts(ds.test.histories, length)
+    first, names = begin[rows], ds.test.names[rows]  # each playlist's first song in songs; its name's words
 
     run_dir = run_dir_for(args.config, args.seed)
     featurizer = make_featurizer(rc, ds, retriever, device)

@@ -108,24 +108,27 @@ def config(folder, genres, max_playlists=1000, validation="separate_playlists", 
     return Config(data_seed=42, train_seeds=[1], data=data, model=model, train=None)
 
 
-def assert_same_dataset(a, b):
+def assert_same_dataset(a, b, prefix=""):
+    """Every field of two Datasets (or Cases) equal, arrays with the same dtype."""
     for field in dataclasses.fields(a):
-        x, y = getattr(a, field.name), getattr(b, field.name)
-        if isinstance(x, dict):
+        x, y, name = getattr(a, field.name), getattr(b, field.name), prefix + field.name
+        if dataclasses.is_dataclass(x):  # one split's Cases
+            assert_same_dataset(x, y, prefix=name + ".")
+        elif isinstance(x, dict):
             assert x.keys() == y.keys()
             for k in x:
-                np.testing.assert_array_equal(x[k][0], y[k][0], err_msg=f"{field.name}[{k}]")
-                assert x[k][1] == y[k][1], f"{field.name}[{k}] count"
+                np.testing.assert_array_equal(x[k][0], y[k][0], err_msg=f"{name}[{k}]")
+                assert x[k][1] == y[k][1], f"{name}[{k}] count"
         elif isinstance(x, np.ndarray):
-            assert x.dtype == y.dtype, field.name
-            np.testing.assert_array_equal(x, y, err_msg=field.name)
-        elif isinstance(x, tuple):  # window histories: (songs, begin, end)
-            assert len(x) == len(y), field.name
+            assert x.dtype == y.dtype, name
+            np.testing.assert_array_equal(x, y, err_msg=name)
+        elif isinstance(x, tuple):  # histories: (songs, begin, end)
+            assert len(x) == len(y), name
             for i, (u, v) in enumerate(zip(x, y)):
-                assert u.dtype == v.dtype, f"{field.name}[{i}]"
-                np.testing.assert_array_equal(u, v, err_msg=f"{field.name}[{i}]")
+                assert u.dtype == v.dtype, f"{name}[{i}]"
+                np.testing.assert_array_equal(u, v, err_msg=f"{name}[{i}]")
         else:
-            assert x == y, field.name
+            assert x == y, name
 
 
 def test_store_dataset_equals_json_dataset(tmp_path):
@@ -167,13 +170,14 @@ def test_ranker_split_keeps_vocab_and_held_out_and_splits_training_playlists(tmp
     whole = build_dataset(config(tmp_path / "store", tmp_path / "genres.jsonl"))
     split = build_dataset(config(tmp_path / "store", tmp_path / "genres.jsonl", ranker_split=0.2))
     assert split.vocab == whole.vocab and split.genre_names == whole.genre_names
-    for field in ("X_val", "Y_val", "X_test", "Y_test", "N_test"):
-        np.testing.assert_array_equal(getattr(split, field), getattr(whole, field))
-    assert len(whole.Y_rank) == 0 and len(split.Y_rank) > 0
+    for name, field in [("val", "context"), ("val", "targets"), ("test", "context"), ("test", "targets"),
+                        ("test", "names")]:
+        np.testing.assert_array_equal(getattr(getattr(split, name), field), getattr(getattr(whole, name), field))
+    assert len(whole.rank) == 0 and len(split.rank) > 0
     # the retriever's windows plus the ranker's windows are exactly the unsplit training windows
     rows = lambda X, Y: sorted(map(tuple, np.column_stack([X, Y]).tolist()))
-    assert rows(np.concatenate([split.X_train, split.X_rank]), np.concatenate([split.Y_train, split.Y_rank])) == \
-        rows(whole.X_train, whole.Y_train)
+    assert rows(np.concatenate([split.X_train, split.rank.context]),
+                np.concatenate([split.Y_train, split.rank.targets])) == rows(whole.X_train, whole.Y_train)
 
 
 def test_window_histories_point_at_each_windows_own_context(tmp_path):
@@ -182,7 +186,7 @@ def test_window_histories_point_at_each_windows_own_context(tmp_path):
     for kwargs in [{"ranker_split": 0.2, "val_max_windows": 15},
                    {"validation": "held_out_prefix", "val_split": 0.0, "val_size": 7}]:
         ds = build_dataset(config(tmp_path / "store", tmp_path / "genres.jsonl", **kwargs))
-        for X, (songs, begin, end) in [(ds.X_rank, ds.H_rank), (ds.X_val, ds.H_val), (ds.X_test, ds.H_test)]:
+        for X, (songs, begin, end) in [(c.context, c.histories) for c in (ds.rank, ds.val, ds.test)]:
             assert len(X) == len(begin) == len(end)
             L = X.shape[1]
             assert (begin <= end - L).all()
@@ -193,9 +197,8 @@ def test_window_inputs_end_with_the_window_and_stop_at_the_playlist_start_or_an_
     raw = random_mpd(tmp_path)
     build_store(raw, tmp_path / "store")
     ds = build_dataset(config(tmp_path / "store", tmp_path / "genres.jsonl", ranker_split=0.2, input_length=6))
-    for X, XI, LI, (songs, begin, end) in [(ds.X_rank, ds.XI_rank, ds.LI_rank, ds.H_rank),
-                                          (ds.X_val, ds.XI_val, ds.LI_val, ds.H_val),
-                                          (ds.X_test, ds.XI_test, ds.LI_test, ds.H_test)]:
+    for X, XI, LI, (songs, begin, end) in [(c.context, c.inputs, c.lengths, c.histories)
+                                          for c in (ds.rank, ds.val, ds.test)]:
         L = X.shape[1]
         assert XI.shape == (len(X), 6) and ((LI >= L) & (LI <= 6)).all() and (LI > L).any()
         for r in range(len(X)):
@@ -212,7 +215,7 @@ def test_window_inputs_are_the_windows_themselves_at_the_window_length(tmp_path)
     raw = random_mpd(tmp_path)
     build_store(raw, tmp_path / "store")
     ds = build_dataset(config(tmp_path / "store", tmp_path / "genres.jsonl", ranker_split=0.2))
-    assert ds.XI_test is ds.X_test and ds.XI_rank is ds.X_rank and (ds.LI_test == 3).all()
+    assert ds.test.inputs is ds.test.context and ds.rank.inputs is ds.rank.context and (ds.test.lengths == 3).all()
 
 
 def test_held_out_sample_is_a_fixed_subset_in_order(tmp_path):
@@ -221,14 +224,15 @@ def test_held_out_sample_is_a_fixed_subset_in_order(tmp_path):
     genres = tmp_path / "genres.jsonl"
     full = build_dataset(config(tmp_path / "store", genres, input_length=6))
     a, b = (build_dataset(config(tmp_path / "store", genres, input_length=6, test_max_windows=25)) for _ in range(2))
-    assert len(a.Y_test) == 25 < len(full.Y_test)
-    np.testing.assert_array_equal(a.Y_test, b.Y_test)  # the same sample every time
-    keep = [next(j for j in range(len(full.X_test)) if (full.X_test[j] == x).all() and full.Y_test[j] == y
-                 and (full.N_test[j] == n).all()) for x, y, n in zip(a.X_test, a.Y_test, a.N_test)]
+    assert len(a.test) == 25 < len(full.test)
+    np.testing.assert_array_equal(a.test.targets, b.test.targets)  # the same sample every time
+    t = full.test
+    keep = [next(j for j in range(len(t)) if (t.context[j] == x).all() and t.targets[j] == y and (t.names[j] == n).all())
+            for x, y, n in zip(a.test.context, a.test.targets, a.test.names)]
     assert keep == sorted(keep)  # original order
-    np.testing.assert_array_equal(a.XI_test, full.XI_test[keep])  # each window keeps its retriever input
-    np.testing.assert_array_equal(a.H_test[2], full.H_test[2][keep])
-    np.testing.assert_array_equal(a.X_val, full.X_val)  # validation is untouched
+    np.testing.assert_array_equal(a.test.inputs, full.test.inputs[keep])  # each window keeps its retriever input
+    np.testing.assert_array_equal(a.test.histories[2], full.test.histories[2][keep])
+    np.testing.assert_array_equal(a.val.context, full.val.context)  # validation is untouched
 
 
 def test_any_length_cases_by_hand():
@@ -249,19 +253,20 @@ def test_any_length_cases_hold_every_length_and_the_full_windows_are_the_longest
     full = build_dataset(config(tmp_path / "store", genres, ranker_split=0.2))
     anyl = build_dataset(config(tmp_path / "store", genres, ranker_split=0.2, windows="any_length"))
     for name in ("test", "rank", "val"):
-        X, XI, LI, Y = (getattr(anyl, f"{a}_{name}") for a in ("X", "XI", "LI", "Y"))
+        cases, full_cases = getattr(anyl, name), getattr(full, name)
+        X, XI, LI, Y = cases.context, cases.inputs, cases.lengths, cases.targets
         assert XI is X  # the retriever reads the case's inputs as they are (one array)
         assert ((LI >= 1) & (LI <= 3)).all() and set(LI.tolist()) == {1, 2, 3}
         assert all((X[r, LI[r]:] == 0).all() for r in range(len(X)))  # padded after the real songs
         longest = LI == 3  # the cases with 3 songs are exactly the full windows, in order
-        np.testing.assert_array_equal(X[longest], getattr(full, f"X_{name}"))
-        np.testing.assert_array_equal(Y[longest], getattr(full, f"Y_{name}"))
-        np.testing.assert_array_equal(getattr(anyl, f"N_{name}")[longest], getattr(full, f"N_{name}"))
-    songs, begin, end = anyl.H_test
-    for r in range(len(anyl.X_test)):  # inputs are the songs right before the target
-        n = anyl.LI_test[r]
-        np.testing.assert_array_equal(anyl.X_test[r, :n], songs[end[r] - n:end[r]])
-        assert songs[end[r]] == anyl.Y_test[r]
+        np.testing.assert_array_equal(X[longest], full_cases.context)
+        np.testing.assert_array_equal(Y[longest], full_cases.targets)
+        np.testing.assert_array_equal(cases.names[longest], full_cases.names)
+    songs, begin, end = anyl.test.histories
+    for r in range(len(anyl.test)):  # inputs are the songs right before the target
+        n = anyl.test.lengths[r]
+        np.testing.assert_array_equal(anyl.test.context[r, :n], songs[end[r] - n:end[r]])
+        assert songs[end[r]] == anyl.test.targets[r]
 
 
 def test_any_length_validation_samples_draw_from_cases_of_every_length(tmp_path):
@@ -269,5 +274,5 @@ def test_any_length_validation_samples_draw_from_cases_of_every_length(tmp_path)
     build_store(raw, tmp_path / "store")
     ds = build_dataset(config(tmp_path / "store", tmp_path / "genres.jsonl", windows="any_length",
                               val_max_windows=40, test_max_windows=60))
-    assert len(ds.Y_val) == 40 and len(ds.Y_test) == 60 and len(ds.Y_rval) == 40
-    assert set(ds.LI_val.tolist()) == {1, 2, 3} and set(ds.LI_test.tolist()) == {1, 2, 3}
+    assert len(ds.val) == 40 and len(ds.test) == 60 and len(ds.rval) == 40
+    assert set(ds.val.lengths.tolist()) == {1, 2, 3} and set(ds.test.lengths.tolist()) == {1, 2, 3}

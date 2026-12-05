@@ -119,11 +119,13 @@ class ScoredCases:
       "artists@10", "last_artist@10"          different artists in the top 10, share by the last input's artist
     """
 
-    def __init__(self, ds, X, N, Y, lengths, histories, offsets, target_songs, decay, device, columns=1):
-        self.X, self.N, self.lengths, self.device = X, N, lengths, device
+    def __init__(self, ds, cases, target_songs, decay, device, columns=1):
+        """cases: a data.Cases (ds.val, ds.test, ...); the model reads its inputs."""
+        X, lengths, histories, offsets = cases.inputs, cases.lengths, cases.histories, cases.offsets
+        self.X, self.N, self.lengths, self.device = X, cases.names, lengths, device
         self.n, self.weights = target_songs, target_weights(target_songs, decay)
         columns = max(columns, target_songs)
-        T = case_targets(Y, histories, offsets, columns)
+        T = case_targets(cases.targets, histories, offsets, columns)
         self.T = drop_input_targets(T, X, lengths) if columns > 1 else T
         self.n_songs = len(ds.vocab)
         self.keys = None
@@ -270,13 +272,12 @@ def train(config_path, train_seed):
     if t.compile:  # same model and weights; only how the GPU runs the step changes
         forward_loss = torch.compile(forward_loss)
         forward_several = torch.compile(forward_several)
-    val_cases = ScoredCases(ds, ds.XI_val, ds.N_val, ds.Y_val, ds.LI_val, ds.H_val, ds.O_val, t.target_songs,
-                                t.target_decay, device)
+    val_cases = ScoredCases(ds, ds.val, t.target_songs, t.target_decay, device)
 
     num_params = sum(p.numel() for p in model.parameters())
     print(f"{run_dir} | device {device} | {len(ds.vocab):,} songs | {n:,} train "
           f"{'chunks' if every_position else 'windows'} ({n_targets:,} targets) | "
-          f"{len(ds.X_val):,} val | {num_params:,} params")
+          f"{len(ds.val):,} val | {num_params:,} params")
 
     schedule = EvalSchedule(t.eval_every_targets)
     log, best_check, start = [], None, time.perf_counter()
