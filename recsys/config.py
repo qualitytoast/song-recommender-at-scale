@@ -47,6 +47,12 @@ class DataConfig:
         _check_choice("song_key", self.song_key, ("track_name", "track_uri"))
         _check_choice("vocab_from", self.vocab_from, ("all", "train"))
         _check_choice("validation", self.validation, ("held_out_prefix", "separate_playlists"))
+        for name in ("test_split", "val_split", "ranker_split"):
+            if not 0 <= getattr(self, name) < 1:
+                raise ValueError(f"{name} must be in [0, 1), got {getattr(self, name)}")
+        if self.test_split + self.val_split >= 1:
+            raise ValueError(f"test_split + val_split must be below 1 (some playlists must be left to train on), "
+                             f"got {self.test_split} + {self.val_split}")
         if (self.validation == "separate_playlists") != (self.val_split > 0):
             raise ValueError("val_split must be > 0 with separate_playlists validation, "
                              "and 0 with held_out_prefix")
@@ -114,6 +120,7 @@ class TrainConfig:
     predict_songs_decay: float  # within a head's songs, the one d further on weighs predict_songs_decay ** (d - 1)
 
     def __post_init__(self):
+        _check_choice("optimizer", self.optimizer, ("sgd", "adam", "adamw", "lazy_adamw"))
         _check_choice("objective", self.objective, ("last_position", "every_position"))
         _check_choice("softmax", self.softmax, ("full", "sampled"))
         if self.compile and self.softmax != "sampled":
