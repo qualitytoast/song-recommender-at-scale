@@ -23,11 +23,12 @@ def model(steps):
 def test_extra_heads_start_as_copies_of_the_usual_head_and_add_nothing_else():
     plain, multi = model(1), model(3)
     ids, cand = torch.tensor([[1, 2, 3, 4], [5, 6, 0, 0]]), torch.arange(20)
-    heads = multi.step_logits(ids, None, cand)
-    assert len(heads) == 3 and len(plain.step_logits(ids, None, cand)) == 1
-    for h in heads:  # the heads' last layers start at zero: each starts as the usual head
-        torch.testing.assert_close(h, multi(ids, all_positions=True, candidates=cand))
-    torch.testing.assert_close(heads[0], plain(ids, all_positions=True))  # everything else is unchanged
+    assert len(multi.step_heads) == 2 and len(plain.step_heads) == 0
+    x = multi.hidden_states(ids)  # scored as training scores the heads (train.forward_several)
+    usual = multi.score_candidates(x, cand)
+    for head in multi.step_heads:  # the heads' last layers start at zero: each starts as the usual head
+        torch.testing.assert_close(multi.score_candidates(head(x), cand), usual)
+    torch.testing.assert_close(usual, plain(ids, all_positions=True))  # everything else is unchanged
     assert {n.split(".")[0] for n in set(dict(multi.named_parameters())) - set(dict(plain.named_parameters()))} \
         == {"step_heads"}
     assert not any(k.startswith("step_heads") for k in shared_state(multi))  # never exported for serving

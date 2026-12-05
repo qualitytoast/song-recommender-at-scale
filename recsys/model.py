@@ -105,7 +105,7 @@ class SongRecommender(nn.Module):
     whose artist has no genres gets a zero genre vector.
 
     predict_steps > 1 adds multi-token prediction heads (StepHead) for the songs 2, 3, ... steps
-    ahead, a training aid (step_logits); everything else, and serving, uses the usual head.
+    ahead, a training aid (scored in train.forward_several); everything else, and serving, uses the usual head.
     """
 
     def __init__(self, vocab_size, embed_dim, context_length, num_layers, dropout,
@@ -216,12 +216,6 @@ class SongRecommender(nn.Module):
         """Scores of the songs candidates (1-D IDs) for playlist vectors h (..., embed_dim): (..., len(candidates))."""
         vectors, bias = self.output_vectors(candidates)
         return h @ vectors.T + bias
-
-    def step_logits(self, ids, names, candidates):
-        """Training with multi-token prediction: the candidates' scores at every position from each head, the
-        usual one (the next song) first, then step_heads' (2, 3, ... steps ahead): a list of (batch, seq, C)."""
-        x = self.hidden_states(ids, names)
-        return [self.score_candidates(head(x), candidates) for head in [nn.Identity(), *self.step_heads]]
 
     def output_vectors(self, ids=None):
         """(vectors (n, embed_dim), bias (n,)) of the songs ids (1-D), or of every song (n = vocab): each song's
