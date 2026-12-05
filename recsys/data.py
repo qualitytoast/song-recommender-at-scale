@@ -5,8 +5,9 @@
   2. split them: training (the retriever's playlists, and ranker_split of them for the ranker), validation and
      held-out; a ListenBrainz store brings its own split, by user
   3. the vocab: songs seen at least min_freq times in training, numbered in order of first appearance
-  4. the examples: training chunks (make_chunks: a next song predicted at every position), windows of
-     context_length songs and the song after them (make_windows), or test cases of any length (any_length_cases),
+  4. the examples (examples_from_splits): training chunks (chunks_from_arrays: a next song predicted at every
+     position), windows of context_length songs and the song after them (windows_from_arrays), or test cases of
+     any length (any_length_cases),
      with each case's playlist so far (histories) and the songs after its target (next_targets)
   5. song features: artist, album, duration bucket, genres; and the playlist name's words
   6. fixed random samples of the validation and held-out cases (val_max_windows, test_max_windows)
@@ -89,61 +90,6 @@ def split_playlists(playlists, test_split, val_split, seed):
     test_cut = int(len(shuffled) * (1 - test_split))
     val_cut = test_cut - int(len(shuffled) * val_split)
     return shuffled[:val_cut], shuffled[val_cut:test_cut], shuffled[test_cut:]
-
-
-def make_windows(playlists, track_to_id, context_length):
-    """Slide a window along each playlist: X = context_length songs, Y = the next one.
-
-    Windows touching a song outside the vocab (in the input or as the target)
-    are skipped, so every kept example is a true run of consecutive songs.
-    Returns (X, Y, P): P[w] is the index (in `playlists`) of window w's playlist.
-    """
-    X, Y, P = [], [], []
-    for p, playlist in enumerate(playlists):
-        ids = [track_to_id.get(t) for t in playlist]
-        for i in range(len(ids) - context_length):
-            window, target = ids[i:i + context_length], ids[i + context_length]
-            if target is None or None in window:
-                continue
-            X.append(window)
-            Y.append(target)
-            P.append(p)
-    X = np.array(X, dtype=np.int64).reshape(-1, context_length)  # keeps 2D shape when empty
-    return X, np.array(Y, dtype=np.int64), np.array(P, dtype=np.int64)
-
-
-def make_chunks(playlists, track_to_id, context_length):
-    """Training examples for the every-position objective.
-
-    Each playlist is split at songs outside the vocab; each run of vocab songs is
-    cut into chunks of up to context_length + 1 songs, consecutive chunks sharing
-    one song, so every transition (song -> next song) appears exactly once. A
-    chunk of k songs gives k - 1 predictions: inputs are its first k - 1 songs,
-    targets its last k - 1 (target t is the song after input t).
-
-    Returns (inputs, targets, P), each row one chunk: inputs (n, context_length)
-    padded with 0, targets (n, context_length) padded with -100 (which the loss
-    ignores), P[c] = index of chunk c's playlist. Padding sits after the real
-    songs, so with causal attention no real position can see it.
-    """
-    L = context_length
-    inputs, targets, P = [], [], []
-    for p, playlist in enumerate(playlists):
-        run = []
-        for key in playlist + [None]:  # None ends the last run
-            song = track_to_id.get(key) if key is not None else None
-            if song is not None:
-                run.append(song)
-                continue
-            for start in range(0, len(run) - 1, L):
-                chunk = run[start:start + L + 1]
-                pad = L + 1 - len(chunk)
-                inputs.append(chunk[:-1] + [0] * pad)
-                targets.append(chunk[1:] + [-100] * pad)
-                P.append(p)
-            run = []
-    as_array = lambda rows: np.array(rows, dtype=np.int64).reshape(-1, L)
-    return as_array(inputs), as_array(targets), np.array(P, dtype=np.int64)
 
 
 def song_feature_ids(vocab, tracks, field):
@@ -260,7 +206,7 @@ class Dataset:
     N_train: np.ndarray   # (n, width) word IDs of each window's playlist name (None as for X_train)
     N_val: np.ndarray
     N_test: np.ndarray
-    Xc_train: np.ndarray = None   # every-position training chunks, see make_chunks: inputs,
+    Xc_train: np.ndarray = None   # every-position training chunks, see chunks_from_arrays: inputs,
     Yc_train: np.ndarray = None   # targets (-100 = padding),
     Nc_train: np.ndarray = None   # and name word IDs of each chunk's playlist
     X_rank: np.ndarray = None     # windows from the ranker's playlists (data.ranker_split),
@@ -309,8 +255,6 @@ def build_dataset(cfg):
         raise FileNotFoundError(f"the genre feature needs genres_file {d.genres_file!r}, which doesn't exist")
     if is_store(d.folder) and d.song_key == "track_uri":
         return build_dataset_from_store(cfg)  # integer arrays all the way; same result
-    if d.windows == "any_length":
-        raise ValueError("any_length windows are built from the compact store (recsys.mpd_store) only")
     if is_store(d.folder):  # compact store from recsys.mpd_store, else raw MPD JSON slices
         playlists, tracks, playlist_names = playlists_from_store(load_store(d.folder), d.max_playlists,
                                                                  d.min_playlist_len, d.song_key)
@@ -321,7 +265,7 @@ def build_dataset(cfg):
     # as splitting the playlists themselves: it only depends on the seed and length.
     train_idx, val_idx, held_out_idx = split_playlists(list(range(len(playlists))),
                                                        d.test_split, d.val_split, cfg.data_seed)
-    train, val, held_out = ([playlists[i] for i in idx] for idx in (train_idx, val_idx, held_out_idx))
+    train = [playlists[i] for i in train_idx]
     vocab = build_vocab(playlists if d.vocab_from == "all" else train, d.min_freq)
     track_to_id = {t: i for i, t in enumerate(vocab)}
 
@@ -330,41 +274,10 @@ def build_dataset(cfg):
     encoded = encode_names(playlist_names, {w: i + 1 for i, w in enumerate(words)})
 
     fit_idx, rank_idx = split_off_ranker(train_idx, d.ranker_split)
-    fit = [playlists[i] for i in fit_idx]
-    rank = [playlists[i] for i in rank_idx]
-    X_train, Y_train, P_train = make_windows(fit, track_to_id, d.context_length)
-    Xc_train, Yc_train, Pc_train = make_chunks(fit, track_to_id, d.input_length)
-    X_rank, Y_rank, P_rank = make_windows(rank, track_to_id, d.context_length)
-    X_test, Y_test, P_test = make_windows(held_out, track_to_id, d.context_length)
-    N_train = encoded[fit_idx][P_train]
-    if not last_position_inputs_needed(cfg):
-        X_train = N_train = None
-    N_test = encoded[held_out_idx][P_test]
-    test_songs, test_offsets = playlist_arrays(held_out, track_to_id)
-    H_test = window_histories(test_songs, test_offsets, d.context_length)
-    if d.validation == "held_out_prefix":
-        X_val, Y_val, N_val = X_test[:d.val_size], Y_test[:d.val_size], N_test[:d.val_size]
-        H_val = keep_histories(H_test, np.arange(len(X_val)))
-        val_offsets = test_offsets
-    else:
-        X_val, Y_val, P_val = make_windows(val, track_to_id, d.context_length)
-        N_val = encoded[val_idx][P_val]
-        val_songs, val_offsets = playlist_arrays(val, track_to_id)
-        H_val = window_histories(val_songs, val_offsets, d.context_length)
-    keep = validation_keep(len(X_val), d.val_max_windows, cfg.data_seed)
-    rkeep = ranker_validation_keep(len(X_val), d.val_max_windows, cfg.data_seed)
-    X_rval, Y_rval, N_rval, H_rval = X_val[rkeep], Y_val[rkeep], N_val[rkeep], keep_histories(H_val, rkeep)
-    X_val, Y_val, N_val = sample_validation(X_val, Y_val, N_val, d.val_max_windows, cfg.data_seed)
-    H_val = H_val if keep is None else keep_histories(H_val, keep)
-    X_test, Y_test, N_test, H_test = sample_held_out(X_test, Y_test, N_test, H_test, d.test_max_windows,
-                                                     cfg.data_seed)
-    fit_songs, fit_offsets = playlist_arrays(fit, track_to_id)
-    Gc_train = chunks_from_arrays(fit_songs, fit_offsets, d.input_length, with_starts=True)[3]
-    rank_songs, rank_offsets = playlist_arrays(rank, track_to_id)
-    H_rank = window_histories(rank_songs, rank_offsets, d.context_length)
-    (XI_val, LI_val), (XI_test, LI_test), (XI_rank, LI_rank), (XI_rval, LI_rval) = (
-        window_inputs(X, H, d.input_length)
-        for X, H in ((X_val, H_val), (X_test, H_test), (X_rank, H_rank), (X_rval, H_rval)))
+    split = lambda idx: (*playlist_arrays([playlists[i] for i in idx], track_to_id), idx)
+    examples = examples_from_splits(cfg, encoded, split(fit_idx), split(rank_idx), split(val_idx),
+                                    split(held_out_idx))
+
     song_features = {"artist": song_feature_ids(vocab, tracks, "artist_uri"),
                      "album": song_feature_ids(vocab, tracks, "album_uri"),
                      "duration": duration_buckets(vocab, tracks, DURATION_BUCKETS)}
@@ -378,22 +291,76 @@ def build_dataset(cfg):
 
     return Dataset(vocab=vocab, names=[tracks[k]["track_name"] for k in vocab],
                    song_features=song_features, artist_uris=artist_uris,
-                   artist_names=[artist_name[u] for u in artist_uris],
-                   X_train=X_train, Y_train=Y_train, X_val=X_val, Y_val=Y_val,
-                   X_test=X_test, Y_test=Y_test,
-                   name_words=words, N_train=N_train, N_val=N_val, N_test=N_test,
-                   Xc_train=Xc_train, Yc_train=Yc_train, Nc_train=encoded[fit_idx][Pc_train],
-                   X_rank=X_rank, Y_rank=Y_rank, N_rank=encoded[rank_idx][P_rank],
-                   genre_names=genre_names, song_genres=song_genres, fit_songs=fit_songs, fit_offsets=fit_offsets,
-                   Gc_train=Gc_train, O_val=val_offsets, O_test=test_offsets, O_rank=rank_offsets, H_rank=H_rank,
-                   H_val=H_val, H_test=H_test, XI_val=XI_val, LI_val=LI_val, XI_test=XI_test,
-                   LI_test=LI_test, XI_rank=XI_rank, LI_rank=LI_rank, X_rval=X_rval, Y_rval=Y_rval, N_rval=N_rval,
-                   H_rval=H_rval, XI_rval=XI_rval, LI_rval=LI_rval,
-                   song_duration_ms=np.array([tracks[k]["duration_ms"] for k in vocab], dtype=np.int64))
+                   artist_names=[artist_name[u] for u in artist_uris], name_words=words,
+                   genre_names=genre_names, song_genres=song_genres,
+                   song_duration_ms=np.array([tracks[k]["duration_ms"] for k in vocab], dtype=np.int64),
+                   **examples)
+
+
+def examples_from_splits(cfg, encoded, fit, rank, val, held_out):
+    """The Dataset fields both builders share: the retriever's training chunks (and windows), the ranker's,
+    validation and held-out cases with their inputs and histories, and the fixed samples of validation and
+    held-out. Each split is (songs, offsets, idx): its playlists as vocab IDs, -1 = outside the vocab, with where
+    each starts (playlist_arrays), and their rows in encoded (every kept playlist's name word IDs)."""
+    d = cfg.data
+    (fit_songs, fit_offsets, fit_idx), (rank_songs, rank_offsets, rank_idx) = fit, rank
+    (val_songs, val_offsets, val_idx), (test_songs, test_offsets, held_out_idx) = val, held_out
+
+    def cases(songs, offsets):  # (X, Y, playlist, histories): full windows or any-length cases
+        if d.windows == "any_length":
+            return any_length_cases(songs, offsets, d.input_length)
+        X, Y, P = windows_from_arrays(songs, offsets, d.context_length)
+        return X, Y, P, window_histories(songs, offsets, d.context_length)
+
+    if last_position_inputs_needed(cfg):
+        X_train, Y_train, P_train = windows_from_arrays(fit_songs, fit_offsets, d.context_length)
+        N_train = encoded[fit_idx][P_train]
+    else:  # only the windows' targets, which the most-popular baseline counts
+        X_train = N_train = None
+        Y_train = fit_songs[window_starts(fit_songs, fit_offsets, d.context_length)[0] + d.context_length]
+    Xc_train, Yc_train, Pc_train, Gc_train = chunks_from_arrays(fit_songs, fit_offsets, d.input_length,
+                                                                with_starts=True)
+    X_rank, Y_rank, P_rank, H_rank = cases(rank_songs, rank_offsets)
+    X_test, Y_test, P_test, H_test = cases(test_songs, test_offsets)
+    N_test = encoded[held_out_idx][P_test]
+    if d.validation == "held_out_prefix":
+        X_val, Y_val, N_val = X_test[:d.val_size], Y_test[:d.val_size], N_test[:d.val_size]
+        H_val = keep_histories(H_test, np.arange(len(X_val)))
+        val_offsets = test_offsets
+    else:
+        X_val, Y_val, P_val, H_val = cases(val_songs, val_offsets)
+        N_val = encoded[val_idx][P_val]
+
+    # The ranker's validation cases are the ones outside the retriever's validation sample.
+    keep = validation_keep(len(X_val), d.val_max_windows, cfg.data_seed)
+    rkeep = ranker_validation_keep(len(X_val), d.val_max_windows, cfg.data_seed)
+    X_rval, Y_rval, N_rval, H_rval = X_val[rkeep], Y_val[rkeep], N_val[rkeep], keep_histories(H_val, rkeep)
+    if keep is not None:  # early stopping checks only a fixed sample, so each check costs less
+        X_val, Y_val, N_val, H_val = X_val[keep], Y_val[keep], N_val[keep], keep_histories(H_val, keep)
+    X_test, Y_test, N_test, H_test = sample_held_out(X_test, Y_test, N_test, H_test, d.test_max_windows,
+                                                     cfg.data_seed)
+
+    # Any-length cases' inputs are X itself (one array, not a copy: ~1.4 GB at 1M), with lengths from
+    # their histories.
+    inputs = ((lambda X, H: (X, inputs_from_histories(H, d.input_length)[1])) if d.windows == "any_length"
+              else (lambda X, H: window_inputs(X, H, d.input_length)))
+    (XI_val, LI_val), (XI_test, LI_test), (XI_rank, LI_rank), (XI_rval, LI_rval) = (
+        inputs(X, H) for X, H in ((X_val, H_val), (X_test, H_test), (X_rank, H_rank), (X_rval, H_rval)))
+
+    return dict(X_train=X_train, Y_train=Y_train, N_train=N_train,
+                Xc_train=Xc_train, Yc_train=Yc_train, Nc_train=encoded[fit_idx][Pc_train], Gc_train=Gc_train,
+                fit_songs=fit_songs, fit_offsets=fit_offsets,
+                X_val=X_val, Y_val=Y_val, N_val=N_val, H_val=H_val, XI_val=XI_val, LI_val=LI_val, O_val=val_offsets,
+                X_test=X_test, Y_test=Y_test, N_test=N_test, H_test=H_test, XI_test=XI_test, LI_test=LI_test,
+                O_test=test_offsets,
+                X_rank=X_rank, Y_rank=Y_rank, N_rank=encoded[rank_idx][P_rank], H_rank=H_rank, XI_rank=XI_rank,
+                LI_rank=LI_rank, O_rank=rank_offsets,
+                X_rval=X_rval, Y_rval=Y_rval, N_rval=N_rval, H_rval=H_rval, XI_rval=XI_rval, LI_rval=LI_rval)
 
 
 def validation_keep(n, max_windows, seed):
-    """The indices sample_validation keeps out of n validation windows, or None for all."""
+    """Indices of a fixed random sample of max_windows out of n validation (or held-out) cases, in the
+    original order, or None to keep all (max_windows 0, or n <= max_windows)."""
     if not max_windows or n <= max_windows:
         return None
     return np.sort(np.random.RandomState(seed).choice(n, max_windows, replace=False))
@@ -421,15 +388,6 @@ def sample_held_out(X, Y, N, histories, max_windows, seed):
     if keep is None:
         return X, Y, N, histories
     return X[keep], Y[keep], N[keep], keep_histories(histories, keep)
-
-
-def sample_validation(X_val, Y_val, N_val, max_windows, seed):
-    """At most max_windows validation windows (0 = all), a fixed random sample in the
-    original order. Early stopping then costs less per check; held-out stays complete."""
-    keep = validation_keep(len(X_val), max_windows, seed)
-    if keep is None:
-        return X_val, Y_val, N_val
-    return X_val[keep], Y_val[keep], N_val[keep]
 
 
 def playlist_arrays(playlists, track_to_id):
@@ -532,9 +490,9 @@ def concat_playlists(store, playlist_ids):
     return np.asarray(store.playlist_tracks[positions], dtype=np.int64), offsets
 
 
-def windows_from_arrays(songs, offsets, context_length, with_starts=False):
-    """make_windows for concatenated vocab IDs (-1 = outside the vocab) with playlist offsets.
-    with_starts: also return each window's first song's index in songs."""
+def window_starts(songs, offsets, context_length):
+    """(start, playlist) of every window windows_from_arrays cuts: the index in songs of its first song, and
+    its playlist."""
     L, n = context_length, len(songs)
     playlist = np.repeat(np.arange(len(offsets) - 1), np.diff(offsets))
     end = offsets[1:][playlist]
@@ -542,15 +500,34 @@ def windows_from_arrays(songs, offsets, context_length, with_starts=False):
     start = np.arange(n)
     start = start[start + L < end]  # room for L inputs and a target in the same playlist
     start = start[unknown_before[start + L + 1] - unknown_before[start] == 0]
+    return start, playlist[start]
+
+
+def windows_from_arrays(songs, offsets, context_length, with_starts=False):
+    """Slide a window along each playlist: X = context_length songs, Y = the next one. Playlists are
+    concatenated vocab IDs (-1 = outside the vocab) with offsets (playlist_arrays). Windows touching a song
+    outside the vocab (in the input or as the target) are skipped, so every window is a true run of
+    consecutive songs. Returns (X, Y, P), P[w] = window w's playlist; with_starts also each window's first
+    song's index in songs."""
+    L = context_length
+    start, playlist = window_starts(songs, offsets, L)
     X = songs[start[:, None] + np.arange(L)].reshape(-1, L)
     if with_starts:
-        return X, songs[start + L], playlist[start], start
-    return X, songs[start + L], playlist[start]
+        return X, songs[start + L], playlist, start
+    return X, songs[start + L], playlist
 
 
 def chunks_from_arrays(songs, offsets, context_length, with_starts=False):
-    """make_chunks for concatenated vocab IDs (-1 = outside the vocab) with playlist offsets. with_starts:
-    also each chunk's first song's index in songs (its songs follow it one by one)."""
+    """Training examples for the every-position objective, from playlists as concatenated vocab IDs (-1 =
+    outside the vocab) with offsets. Each playlist is split at songs outside the vocab; each run of vocab songs
+    is cut into chunks of up to context_length + 1 songs, consecutive chunks sharing one song, so every
+    transition (song -> next song) appears exactly once. A chunk of k songs gives k - 1 predictions: inputs are
+    its first k - 1 songs, targets its last k - 1 (target t is the song after input t).
+
+    Returns (inputs, targets, P), each row one chunk: inputs (n, context_length) padded with 0, targets padded
+    with -100 (which the loss ignores), P[c] = chunk c's playlist. Padding sits after the real songs, so with
+    causal attention no real position can see it. with_starts: also each chunk's first song's index in songs
+    (its songs follow it one by one)."""
     L, n = context_length, len(songs)
     playlist = np.repeat(np.arange(len(offsets) - 1), np.diff(offsets))
     pos = np.arange(n - 1)
@@ -695,46 +672,9 @@ def build_dataset_from_store(cfg):
 
     def split_arrays(idx):
         tracks, offsets = concat_playlists(store, kept[idx])
-        return to_vocab[tracks], offsets
-    train_songs, train_offsets = split_arrays(fit_idx)
-    test_songs, test_offsets = split_arrays(held_out_idx)
-    rank_songs, rank_offsets = split_arrays(rank_idx)
-
-    def cases(songs, offsets):  # (X, Y, playlist, histories): full windows or any-length cases
-        if d.windows == "any_length":
-            return any_length_cases(songs, offsets, d.input_length)
-        X, Y, P = windows_from_arrays(songs, offsets, d.context_length)
-        return X, Y, P, window_histories(songs, offsets, d.context_length)
-
-    X_train, Y_train, P_train = windows_from_arrays(train_songs, train_offsets, d.context_length)
-    Xc_train, Yc_train, Pc_train, Gc_train = chunks_from_arrays(train_songs, train_offsets, d.input_length,
-                                                                with_starts=True)
-    X_test, Y_test, P_test, H_test = cases(test_songs, test_offsets)
-    N_train, N_test = encoded[fit_idx][P_train], encoded[held_out_idx][P_test]
-    if not last_position_inputs_needed(cfg):
-        X_train = N_train = None
-    X_rank, Y_rank, P_rank, H_rank = cases(rank_songs, rank_offsets)
-    if d.validation == "held_out_prefix":
-        X_val, Y_val, N_val = X_test[:d.val_size], Y_test[:d.val_size], N_test[:d.val_size]
-        H_val = keep_histories(H_test, np.arange(len(X_val)))
-        val_offsets = test_offsets
-    else:
-        val_songs, val_offsets = split_arrays(val_idx)
-        X_val, Y_val, P_val, H_val = cases(val_songs, val_offsets)
-        N_val = encoded[val_idx][P_val]
-    keep = validation_keep(len(X_val), d.val_max_windows, cfg.data_seed)
-    rkeep = ranker_validation_keep(len(X_val), d.val_max_windows, cfg.data_seed)
-    X_rval, Y_rval, N_rval, H_rval = X_val[rkeep], Y_val[rkeep], N_val[rkeep], keep_histories(H_val, rkeep)
-    X_val, Y_val, N_val = sample_validation(X_val, Y_val, N_val, d.val_max_windows, cfg.data_seed)
-    H_val = H_val if keep is None else keep_histories(H_val, keep)
-    X_test, Y_test, N_test, H_test = sample_held_out(X_test, Y_test, N_test, H_test, d.test_max_windows,
-                                                     cfg.data_seed)
-    # Any-length cases' inputs are X itself (one array, not a copy: ~1.4 GB at 1M), with lengths from
-    # their histories.
-    inputs = ((lambda X, H: (X, inputs_from_histories(H, d.input_length)[1])) if d.windows == "any_length"
-              else (lambda X, H: window_inputs(X, H, d.input_length)))
-    (XI_val, LI_val), (XI_test, LI_test), (XI_rank, LI_rank), (XI_rval, LI_rval) = (
-        inputs(X, H) for X, H in ((X_val, H_val), (X_test, H_test), (X_rank, H_rank), (X_rval, H_rval)))
+        return to_vocab[tracks], offsets, idx
+    examples = examples_from_splits(cfg, encoded, split_arrays(fit_idx), split_arrays(rank_idx),
+                                    split_arrays(val_idx), split_arrays(held_out_idx))
 
     artists, song_artist = first_appearance_ids(store.track_artist[vocab_tracks])
     albums, song_album = first_appearance_ids(store.track_album[vocab_tracks])
@@ -748,17 +688,10 @@ def build_dataset_from_store(cfg):
     return Dataset(vocab=[store.track_uris[j] for j in vocab_tracks],
                    names=[store.track_names[j] for j in vocab_tracks],
                    song_features=song_features, artist_uris=artist_uris,
-                   artist_names=[store.artist_names[a] for a in artists],
-                   X_train=X_train, Y_train=Y_train, X_val=X_val, Y_val=Y_val, X_test=X_test, Y_test=Y_test,
-                   name_words=words, N_train=N_train, N_val=N_val, N_test=N_test,
-                   Xc_train=Xc_train, Yc_train=Yc_train, Nc_train=encoded[fit_idx][Pc_train],
-                   X_rank=X_rank, Y_rank=Y_rank, N_rank=encoded[rank_idx][P_rank],
-                   genre_names=genre_names, song_genres=song_genres, fit_songs=train_songs,
-                   fit_offsets=train_offsets, Gc_train=Gc_train, O_val=val_offsets, O_test=test_offsets,
-                   O_rank=rank_offsets, H_rank=H_rank, H_val=H_val, H_test=H_test, XI_val=XI_val,
-                   LI_val=LI_val, XI_test=XI_test, LI_test=LI_test, XI_rank=XI_rank, LI_rank=LI_rank,
-                   X_rval=X_rval, Y_rval=Y_rval, N_rval=N_rval, H_rval=H_rval, XI_rval=XI_rval, LI_rval=LI_rval,
-                   song_duration_ms=np.asarray(store.track_duration_ms[vocab_tracks], dtype=np.int64))
+                   artist_names=[store.artist_names[a] for a in artists], name_words=words,
+                   genre_names=genre_names, song_genres=song_genres,
+                   song_duration_ms=np.asarray(store.track_duration_ms[vocab_tracks], dtype=np.int64),
+                   **examples)
 
 
 if __name__ == "__main__":

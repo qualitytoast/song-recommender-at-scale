@@ -99,7 +99,7 @@ class TrainConfig:
     augment_reorder: float # training windows: chance a run of 3-5 songs is shuffled
     objective: str         # "last_position": one window -> its next song;
                            # "every_position": chunks of songs, the next song predicted at
-                           # every position, with causal attention (see recsys.data.make_chunks)
+                           # every position, with causal attention (see recsys.data.chunks_from_arrays)
     softmax: str           # "full": training scores every song; "sampled": only the batch's
                            # true next songs plus sampled_negatives random ones (see recsys.sampled)
     sampled_negatives: int # random songs added to each batch's candidates (sampled softmax)
