@@ -291,6 +291,10 @@ def last_position_inputs_needed(cfg):
 
 def build_dataset(cfg):
     d = cfg.data
+    # Checked here, before the slow part, not when the config loads: configs are also loaded where the data
+    # isn't (CI, a ranker reading its retriever's settings).
+    if "genre" in cfg.model.features and not Path(d.genres_file).is_file():
+        raise FileNotFoundError(f"the genre feature needs genres_file {d.genres_file!r}, which doesn't exist")
     if is_store(d.folder) and d.song_key == "track_uri":
         return build_dataset_from_store(cfg)  # integer arrays all the way; same result
     if d.windows == "any_length":

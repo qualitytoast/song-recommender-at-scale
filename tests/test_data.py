@@ -357,3 +357,12 @@ def test_validation_sample_is_a_fixed_subset_in_order():
     assert np.all(np.diff(a[1]) > 0)                                            # original order kept
     np.testing.assert_array_equal(a[0], X[a[1]])                                 # rows stay together
     assert sample_validation(X, Y, N, 0, seed=42)[1] is Y                        # 0 = all
+
+
+def test_a_missing_genres_file_fails_before_any_data_is_read():
+    from types import SimpleNamespace
+    from recsys.data import build_dataset
+    cfg = SimpleNamespace(data=SimpleNamespace(genres_file="no/such/genres.jsonl", folder="no/such/folder"),
+                          model=SimpleNamespace(features=["artist", "genre"]))
+    with pytest.raises(FileNotFoundError, match="genres_file"):
+        build_dataset(cfg)
