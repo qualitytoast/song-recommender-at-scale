@@ -1,4 +1,15 @@
-"""Turns MPD playlists into (10-song window -> next song) examples.
+"""build_dataset: playlists (MPD) or listening sessions (ListenBrainz) -> the arrays every run trains and is scored on.
+
+  1. load the playlists: from a compact store of integer arrays (recsys/mpd_store.py, recsys/lb_store.py; every
+     run since the 1M scale-up) or from the raw MPD JSON slices (v1 and early runs; same result)
+  2. split them: training (the retriever's playlists, and ranker_split of them for the ranker), validation and
+     held-out; a ListenBrainz store brings its own split, by user
+  3. the vocab: songs seen at least min_freq times in training, numbered in order of first appearance
+  4. the examples: training chunks (make_chunks: a next song predicted at every position), windows of
+     context_length songs and the song after them (make_windows), or test cases of any length (any_length_cases),
+     with each case's playlist so far (histories) and the songs after its target (next_targets)
+  5. song features: artist, album, duration bucket, genres; and the playlist name's words
+  6. fixed random samples of the validation and held-out cases (val_max_windows, test_max_windows)
 
 With v1's settings (configs/v1_*.toml) this reproduces v1's data.py exactly:
 same vocab, windows and split. v1's quirks are config choices so those runs
@@ -257,7 +268,8 @@ class Dataset:
     N_rank: np.ndarray = None
     genre_names: list = None      # genre_names[i] is the genre with ID i + 1 (0 is padding)
     song_genres: np.ndarray = None  # (vocab_size, GENRES_PER_ARTIST) genre IDs of each song's artist
-    fit_songs: np.ndarray = None    # the retriever's (part-A) playlists, concatenated: vocab IDs, -1 = outside
+    fit_songs: np.ndarray = None    # the retriever's training playlists (the ranker's "part-A playlists",
+                                    # as opposed to its own part-B ones), concatenated: vocab IDs, -1 = outside
     fit_offsets: np.ndarray = None  # the vocab; where each playlist starts in fit_songs, plus the end
     H_rank: tuple = None  # (songs, begin, end) for the X_rank windows: window w's playlist up to and
     H_val: tuple = None   # including its context songs is songs[begin[w]:end[w]] (window_histories);

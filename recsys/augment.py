@@ -6,7 +6,7 @@ For each window in a batch, independently:
   - crop: the first 0..crop_max songs are hidden, as if the context were shorter
   - mask: each song is hidden with probability mask_prob
 Hidden songs are shown to the model as a learned [MASK] vector with their
-features switched off (see SongRecommender.forward). Only training batches are
+features switched off (see SongRecommender.embed_songs). Only training batches are
 augmented; validation and held-out windows never are.
 
 With the every-position objective the targets sit inside the chunk, so
