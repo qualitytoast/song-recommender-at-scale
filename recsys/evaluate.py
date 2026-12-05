@@ -145,9 +145,9 @@ def evaluate(config_path, train_seed, all_held_out=False, windows=None):
     device = pick_device()
     model = build_model(cfg, ds).to(device)
     model.load_state_dict(checkpoint["model"])
-    # The retriever reads each window's input (data.window_inputs: X itself unless input_length > context_length).
-    model_ranks = lambda X, Y, N, L: rank_and_loss(model, X, N, Y, device, lengths=L)[0]
-    model_score = lambda X, Y, N, L: score(model_ranks(X, Y, N, L))
+    # The retriever reads each case's inputs (data.window_inputs: its context itself unless input_length >
+    # context_length).
+    model_ranks = lambda c: rank_and_loss(model, c.inputs, c.names, c.targets, device, lengths=c.lengths)[0]
 
     pop, counts = popularity_scores(ds.Y_train, len(ds.vocab))  # training targets only
 
@@ -158,31 +158,27 @@ def evaluate(config_path, train_seed, all_held_out=False, windows=None):
     if cfg.data.validation == "held_out_prefix":
         # v1 style: validation is the first n_val held-out windows, so also report
         # the held-out windows early stopping never saw
-        n_val = len(ds.X_val)
-        results["validation subset"] = model_score(ds.XI_val, ds.Y_val, ds.N_val, ds.LI_val)
-        results["held-out minus validation"] = model_score(ds.XI_test[n_val:], ds.Y_test[n_val:], ds.N_test[n_val:],
-                                                           ds.LI_test[n_val:])
+        results["validation subset"] = score(model_ranks(ds.val))
+        results["held-out minus validation"] = score(model_ranks(ds.test.take(slice(len(ds.val), None))))
     else:  # separate playlists
         t = cfg.train
-        cases = ScoredCases(ds, ds.XI_val, ds.N_val, ds.Y_val, ds.LI_val, ds.H_val, ds.O_val, t.target_songs,
-                            t.target_decay, device, columns=10)
+        cases = ScoredCases(ds, ds.val, t.target_songs, t.target_decay, device, columns=10)
         ranks, _, top = cases.rank(model)
         results["validation"] = {**score(ranks[:, 0]), **playlist_scores(cases, ranks, top)}
     if cfg.data.validation == "held_out_prefix":
-        held_out_ranks = model_ranks(ds.XI_test, ds.Y_test, ds.N_test, ds.LI_test)
+        held_out_ranks = model_ranks(ds.test)
         held_out_playlist = {}
     else:
-        cases = ScoredCases(ds, ds.XI_test, ds.N_test, ds.Y_test, ds.LI_test, ds.H_test, ds.O_test,
-                            cfg.train.target_songs, cfg.train.target_decay, device, columns=10)
+        cases = ScoredCases(ds, ds.test, cfg.train.target_songs, cfg.train.target_decay, device, columns=10)
         ranks, _, top = cases.rank(model)
         held_out_ranks, held_out_playlist = ranks[:, 0], playlist_scores(cases, ranks, top)
     results["full held-out"] = {**score(held_out_ranks), **held_out_playlist}  # any-length cases: the headline
     any_length, longest = cfg.data.windows == "any_length", cfg.data.input_length
     if any_length:  # the cases with every song an input can hold: the old full windows
-        results[f"held-out, {longest} songs"] = score(held_out_ranks[ds.LI_test == longest])
-    results["most-popular (full held-out)"] = score(popularity_ranks(pop, ds.Y_test))
+        results[f"held-out, {longest} songs"] = score(held_out_ranks[ds.test.lengths == longest])
+    results["most-popular (full held-out)"] = score(popularity_ranks(pop, ds.test.targets))
     if any_length:
-        results["held-out by length"] = by_length(held_out_ranks, ds.LI_test, longest)
+        results["held-out by length"] = by_length(held_out_ranks, ds.test.lengths, longest)
 
     print(f"\n{run_dir}/best.pt (check {best_check})")
     print(f"{'':30}{'n':>8}{'NDCG@10':>10}{'hits@1':>9}{'hits@5':>9}{'hits@10':>9}"

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import torch
 
+from recsys.data import Cases
 from recsys.model import SongRecommender
 from types import SimpleNamespace
 
@@ -165,14 +166,15 @@ def test_a_small_network_correction_also_starts_as_the_retriever():
 
 
 def test_the_ranker_can_validate_on_windows_outside_the_retrievers_sample():
-    rows = lambda first: (np.arange(first, first + 5)[:, None], np.zeros((5, 1)), np.arange(first, first + 5),
-                          np.arange(first, first + 5)[:, None], np.ones(5), (np.zeros(9), np.arange(5), np.arange(5)))
-    (Xv, Nv, Yv, XIv, LIv, Hv), (Xr, Nr, Yr, XIr, LIr, Hr) = rows(0), rows(100)
-    ds = SimpleNamespace(X_val=Xv, N_val=Nv, Y_val=Yv, XI_val=XIv, LI_val=LIv, H_val=Hv,
-                         X_rval=Xr, N_rval=Nr, Y_rval=Yr, XI_rval=XIr, LI_rval=LIr, H_rval=Hr)
-    assert ranker_validation(config(val_set="retriever", val_windows=3), ds)[2].tolist() == [0, 1, 2]
-    assert ranker_validation(config(val_set="separate", val_windows=3), ds)[2].tolist() == [100, 101, 102]
-    ds.Y_rval = np.zeros(0)
+    def cases(first, n=5):
+        songs = np.arange(first, first + n)
+        return Cases(context=songs[:, None], targets=songs, names=np.zeros((n, 1)), inputs=songs[:, None],
+                     lengths=np.ones(n), histories=(np.zeros(9), np.arange(n), np.arange(n)), offsets=np.array([0, 9]))
+    ds = SimpleNamespace(val=cases(0), rval=cases(100))
+    assert ranker_validation(config(val_set="retriever", val_windows=3), ds).targets.tolist() == [0, 1, 2]
+    separate = ranker_validation(config(val_set="separate", val_windows=3), ds)
+    assert separate.targets.tolist() == [100, 101, 102] and separate.histories[1].tolist() == [0, 1, 2]
+    ds.rval = cases(100, n=0)
     with pytest.raises(ValueError, match="outside the retriever"):
         ranker_validation(config(val_set="separate"), ds)
 

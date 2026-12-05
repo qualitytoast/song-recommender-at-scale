@@ -74,12 +74,12 @@ def main():
     engine.TRAINING = False  # dropout off
     v1_model, _, _ = checkpoint.load_bundle(str(V1 / "artifacts"))
 
-    X = ds.X_test[:256]
-    diff = float(np.abs(v1_model(X).data - predict(model, X, ds.N_test[:len(X)], CPU)).max())
+    X = ds.test.context[:256]
+    diff = float(np.abs(v1_model(X).data - predict(model, X, ds.test.names[:len(X)], CPU)).max())
     print(f"max |v1 logits - v2 logits| on {len(X)} held-out windows: {diff:.2e}")
 
-    for name, X, Y, N in [("validation subset", ds.X_val, ds.Y_val, ds.N_val),
-                          ("full held-out", ds.X_test, ds.Y_test, ds.N_test)]:
+    for name, X, Y, N in [("validation subset", ds.val.context, ds.val.targets, ds.val.names),
+                          ("full held-out", ds.test.context, ds.test.targets, ds.test.names)]:
         r = score(rank_and_loss(model, X, N, Y, CPU)[0])
         print(f"v1 weights scored by v2 code, {name:18}: "
               f"NDCG@10 {r['ndcg@10']:.4f}  Hits@10 {r['hits@10']:.3f}")

@@ -43,7 +43,7 @@ sys.path.insert(0, str(ROOT))
 def make_cases(args):
     import torch
     from recsys.ranker import (CandidateRanker, cached_shortlists, check_vocab, feature_fn, load_ranker_config,
-                               load_retriever, make_featurizer, rerank)
+                               load_retriever, make_featurizer, rerank, shortlist_set)
     from recsys.search import song_vectors
     from recsys.train import pick_device, run_dir_for
 
@@ -54,20 +54,20 @@ def make_cases(args):
     cfg, ds, retriever = load_retriever(rc, args.seed, device)
     L = cfg.data.input_length
     rng = np.random.RandomState(0)
-    rows = np.sort(np.concatenate([rng.choice(np.flatnonzero(ds.LI_test == k), args.per_length, replace=False)
+    rows = np.sort(np.concatenate([rng.choice(np.flatnonzero(ds.test.lengths == k), args.per_length, replace=False)
                                    for k in range(1, L + 1)]))
-    sets = [(ds.XI_test, ds.N_test, ds.Y_test, ds.LI_test)]  # the whole sample: its shortlists are cached
+    sets = [shortlist_set(ds.test)]  # the whole sample: its shortlists are cached
     ((ids, scores, _),), from_cache = cached_shortlists(rc, run_dir_for(rc.retriever, args.seed) / "best.pt",
                                                        retriever, song_vectors(retriever), device, sets)
     ids, scores = ids[rows], scores[rows]
-    X, N, Y, lengths = ds.X_test[rows], ds.N_test[rows], ds.Y_test[rows], ds.LI_test[rows]
+    X, N, Y, lengths = ds.test.context[rows], ds.test.names[rows], ds.test.targets[rows], ds.test.lengths[rows]
     featurizer = make_featurizer(rc, ds, retriever, device)
     ranker = CandidateRanker(retriever, len(featurizer.names), rc.correction_hidden, rc.predict_steps).to(device)
     path = run_dir_for(args.ranker, args.seed) / "best.pt"
     checkpoint = torch.load(path, weights_only=True)
     check_vocab(checkpoint, ds.vocab, path)
     ranker.load_state_dict(checkpoint["model"])
-    songs, begin, end = ds.H_test
+    songs, begin, end = ds.test.histories
     histories = (songs, begin[rows], end[rows])
     features = feature_fn(featurizer, ids, scores, histories, np.arange(len(rows)), device, None, lengths)
     reranked = rerank(ranker, X, N, ids, scores, device, features=features, lengths=lengths)
