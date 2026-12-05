@@ -1,6 +1,6 @@
 import numpy as np
 
-from recsys.metrics import gains_at_k, hits_at_k, ndcg_at_k, target_ranks
+from recsys.metrics import gains_at_k, gains_from_ranks, hits_at_k, ndcg_at_k, target_ranks
 
 # Three examples over a 4-song catalog.
 LOGITS = np.array([
@@ -31,3 +31,16 @@ def test_ndcg_is_mean_gain():
 def test_hits_at_k():
     np.testing.assert_array_equal(hits_at_k(LOGITS, TARGETS, k=2), [True, False, True])
     np.testing.assert_array_equal(hits_at_k(LOGITS, TARGETS, k=3), [True, True, True])
+
+
+# --- gains_from_ranks ---
+
+def test_gains_from_ranks():
+    # rank 1 -> 1/log2(2) = 1.0, rank 3 -> 1/log2(4) = 0.5, rank 11 is past k = 10
+    np.testing.assert_allclose(gains_from_ranks([1, 3, 11]), [1.0, 0.5, 0.0])
+
+
+def test_gains_from_ranks_rank_zero_means_no_target():
+    gains = gains_from_ranks(np.array([1, 0, 3]))
+    np.testing.assert_allclose(gains, [1.0, 0.0, 0.5])
+    assert np.isfinite(gains.mean())

@@ -29,11 +29,11 @@ def gains_at_k(logits, targets, k=10):
 
 
 def gains_from_ranks(ranks, k=10):
-    """Per-example NDCG gain from target ranks: 1/log2(1 + rank) if rank <= k, else 0."""
+    """Per-example NDCG gain from target ranks: 1/log2(1 + rank) if 1 <= rank <= k, else 0
+    (rank 0 = no such target, as in multi_target_gains)."""
     ranks = np.asarray(ranks)
-    gains = 1.0 / np.log2(ranks + 1)
-    gains[ranks > k] = 0.0
-    return gains
+    found = (ranks >= 1) & (ranks <= k)
+    return np.where(found, 1.0 / np.log2(np.where(found, ranks, 1) + 1), 0.0)
 
 
 def ndcg_at_k(logits, targets, k=10):
