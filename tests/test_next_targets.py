@@ -12,7 +12,7 @@ from recsys.data import (any_length_cases, case_playlists, case_targets, chunk_t
                          drop_input_targets, last_positions, next_targets, playlist_stops)
 from recsys.metrics import artist_variety, gains_from_ranks, later_precision, multi_target_gains, target_weights
 from recsys.model import SongRecommender, rank_and_loss, rank_targets
-from recsys.sampled import candidate_set, log_q, multi_target_loss, sampled_softmax_loss
+from recsys.sampled import candidate_set, draw_random_songs, log_q, multi_target_loss, sampled_softmax_loss
 
 # Two playlists: 1 2 3 2 4 -1 5 (song 2 repeats, one song outside the vocab) and 6 7 8.
 SONGS = np.array([1, 2, 3, 2, 4, -1, 5, 6, 7, 8])
@@ -94,7 +94,7 @@ def test_artist_variety():
 def test_with_one_target_the_loss_is_the_sampled_softmax_loss():
     torch.manual_seed(0)
     Y = torch.tensor([[3, 5, -100], [2, 2, 7]])
-    cand, real = candidate_set(Y, 6, 10, torch.Generator().manual_seed(1))
+    cand, real = candidate_set(Y, draw_random_songs(6, 10, torch.Generator().manual_seed(1)))
     logits = torch.randn(2, 3, len(cand))
     correction = torch.randn(len(cand))
     expected = sampled_softmax_loss(logits, Y, cand, real, correction)

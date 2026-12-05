@@ -119,7 +119,7 @@ def main():
         idx = order[start_row:start_row + B]
         xb, yb, nb = X[idx], Y[idx], N[idx]
         random_songs = draw_random_songs(n_random, V, gen, draw)
-        candidates, real = candidate_set(yb, n_random, V, gen, draw, random_songs)
+        candidates, real = candidate_set(yb, random_songs)
         correction = log_q(candidates, (yb != -100).sum(), target_freq, n_random, probs)
         mark("batch + candidate sampling")
         with autocast():

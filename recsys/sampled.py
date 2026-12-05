@@ -41,16 +41,13 @@ def draw_random_songs(n_random, vocab_size, generator, probs=None):
     return torch.multinomial(probs, n_random, replacement=True, generator=generator)
 
 
-def candidate_set(Y, n_random, vocab_size, generator, probs=None, random_songs=None):
-    """(candidates, real): every target slot of Y, flattened (padding slots hold song 0),
-    then n_random random songs (uniform, or drawn from probs; or random_songs if given,
-    from draw_random_songs); real marks the columns that aren't padding."""
+def candidate_set(Y, random_songs):
+    """(candidates, real): every target slot of Y, flattened (padding slots hold song 0), then
+    random_songs (1-D, from draw_random_songs); real marks the columns that aren't padding."""
     slots = Y.reshape(-1)
-    if random_songs is None:
-        random_songs = draw_random_songs(n_random, vocab_size, generator, probs)
     random_songs = random_songs.to(Y.device)
     candidates = torch.cat([slots.clamp(min=0), random_songs])
-    real = torch.cat([slots != -100, torch.ones(n_random, dtype=torch.bool, device=Y.device)])
+    real = torch.cat([slots != -100, torch.ones(len(random_songs), dtype=torch.bool, device=Y.device)])
     return candidates, real
 
 
