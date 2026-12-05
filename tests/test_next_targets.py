@@ -53,6 +53,11 @@ def test_next_targets_stop_at_the_playlists_end_and_count_a_repeat_once():
     np.testing.assert_array_equal(case_targets(Y, histories, OFFSETS, 4), T)
 
 
+def test_last_positions_of_a_split_with_no_vocab_songs_is_empty():
+    keys, last = last_positions(np.array([-1, -1, -1]), np.array([0, 2, 3]), 100)
+    assert len(keys) == 0 and len(last) == 0
+
+
 def test_later_in_the_playlist_is_every_vocab_song_from_the_target_on():
     _, _, _, histories = any_length_cases(SONGS, OFFSETS, input_length=3)
     keys, last = last_positions(SONGS, OFFSETS, 100)

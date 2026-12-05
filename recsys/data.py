@@ -632,7 +632,8 @@ def last_positions(songs, offsets, n_songs):
     keys = playlist[pos].astype(np.int64) * n_songs + songs[pos]
     order = np.lexsort((pos, keys))  # by key, then position
     keys, pos = keys[order], pos[order]
-    last = np.append(keys[1:] != keys[:-1], True)
+    last = np.ones(len(keys), dtype=bool)  # a pair's last entry: where the next key differs (and the very last)
+    last[:-1] = keys[1:] != keys[:-1]
     return keys[last], pos[last]
 
 
