@@ -209,23 +209,13 @@ class SongRecommender(nn.Module):
         h = x if all_positions else last_real(x, lengths)
         if candidates is not None:  # sampled softmax: score only these songs
             return self.score_candidates(h, candidates)
-        logits = self.output(h)  # h . output row + bias, per song
-        # Every candidate song's feature vectors summed: (vocab_size, embed_dim)
-        candidates = [self.output_features[name](self.song_feature_ids(name)) for name in self.feature_names]
-        if self.output_genres is not None:
-            candidates.append(self.mean_vector(self.output_genres, self.song_genres))
-        if candidates:
-            logits = logits + h @ sum(candidates).T
-        return logits
+        vectors, bias = self.output_vectors()
+        return h @ vectors.T + bias
 
     def score_candidates(self, h, candidates):
         """Scores of the songs candidates (1-D IDs) for playlist vectors h (..., embed_dim): (..., len(candidates))."""
-        vectors = self.output.weight[candidates]
-        for name in self.feature_names:
-            vectors = vectors + self.output_features[name](self.song_feature_ids(name)[candidates])
-        if self.output_genres is not None:
-            vectors = vectors + self.mean_vector(self.output_genres, self.song_genres[candidates])
-        return h @ vectors.T + self.output.bias[candidates]
+        vectors, bias = self.output_vectors(candidates)
+        return h @ vectors.T + bias
 
     def step_logits(self, ids, names, candidates):
         """Training with multi-token prediction: the candidates' scores at every position from each head, the
@@ -233,17 +223,19 @@ class SongRecommender(nn.Module):
         x = self.hidden_states(ids, names)
         return [self.score_candidates(head(x), candidates) for head in [nn.Identity(), *self.step_heads]]
 
-    def output_vectors(self):
-        """(vectors (vocab, embed_dim), bias (vocab,)): each song's output row plus its feature
-        output vectors, and its bias, so h . vectors[j] + bias[j] is song j's score. Building these
-        once and scoring many playlist vectors against them is what ranking every song needs."""
-        vectors = self.output.weight
+    def output_vectors(self, ids=None):
+        """(vectors (n, embed_dim), bias (n,)) of the songs ids (1-D), or of every song (n = vocab): each song's
+        output row plus its feature output vectors, and its bias, so h . vectors[j] + bias[j] is its score. The
+        one place a song's output side is built: training scores a batch's candidates with it, ranking every song
+        (evaluation, the search index) builds it once for all songs and scores many playlist vectors against it."""
+        rows = slice(None) if ids is None else ids
+        vectors = self.output.weight[rows]
         for name in self.feature_names:
-            vectors = vectors + self.output_features[name](self.song_feature_ids(name))
+            vectors = vectors + self.output_features[name](self.song_feature_ids(name)[rows])
         if self.output_genres is not None:
-            vectors = vectors + torch.cat([self.mean_vector(self.output_genres, ids)
-                                           for ids in self.song_genres.split(GENRE_CHUNK)])
-        return vectors, self.output.bias
+            vectors = vectors + torch.cat([self.mean_vector(self.output_genres, genres)
+                                           for genres in self.song_genres[rows].split(GENRE_CHUNK)])
+        return vectors, self.output.bias[rows]
 
     def _init_like_v1(self):
         """Replace PyTorch's default starting weights with v1's.
