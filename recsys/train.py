@@ -345,14 +345,12 @@ def train(config_path, train_seed):
                                       width)
                 T = torch.from_numpy(T_cpu).to(device)
                 random_songs = draw_random_songs(t.sampled_negatives, vocab_size, negative_gen, draw_probs)
-                candidates, real = candidate_set(T, t.sampled_negatives, vocab_size, negative_gen, draw_probs,
-                                                 random_songs)
+                candidates, real = candidate_set(T, random_songs)
                 correction = log_q(candidates, (T != -100).sum(), target_freq, t.sampled_negatives, probs)
                 loss = forward_several(X, N_train[idx], Y != -100, T, candidates, real, correction)
             elif sampled:  # score only this batch's candidates (recsys/sampled.py)
                 random_songs = draw_random_songs(t.sampled_negatives, vocab_size, negative_gen, draw_probs)
-                candidates, real = candidate_set(Y, t.sampled_negatives, vocab_size, negative_gen, draw_probs,
-                                                 random_songs)
+                candidates, real = candidate_set(Y, random_songs)
                 correction = log_q(candidates, (Y != -100).sum(), target_freq, t.sampled_negatives, probs)
                 loss = forward_loss(X, N_train[idx], hidden, Y, candidates, real, correction)
             else:

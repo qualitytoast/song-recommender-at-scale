@@ -10,7 +10,7 @@ import torch
 from recsys.model import SongRecommender
 from recsys.ranker import CandidateRanker
 from recsys.recommender import shared_state
-from recsys.sampled import candidate_set, multi_target_loss
+from recsys.sampled import candidate_set, draw_random_songs, multi_target_loss
 from test_next_targets import write_config, write_ranker_config
 
 
@@ -23,11 +23,12 @@ def model(steps):
 def test_extra_heads_start_as_copies_of_the_usual_head_and_add_nothing_else():
     plain, multi = model(1), model(3)
     ids, cand = torch.tensor([[1, 2, 3, 4], [5, 6, 0, 0]]), torch.arange(20)
-    heads = multi.step_logits(ids, None, cand)
-    assert len(heads) == 3 and len(plain.step_logits(ids, None, cand)) == 1
-    for h in heads:  # the heads' last layers start at zero: each starts as the usual head
-        torch.testing.assert_close(h, multi(ids, all_positions=True, candidates=cand))
-    torch.testing.assert_close(heads[0], plain(ids, all_positions=True))  # everything else is unchanged
+    assert len(multi.step_heads) == 2 and len(plain.step_heads) == 0
+    x = multi.hidden_states(ids)  # scored as training scores the heads (train.forward_several)
+    usual = multi.score_candidates(x, cand)
+    for head in multi.step_heads:  # the heads' last layers start at zero: each starts as the usual head
+        torch.testing.assert_close(multi.score_candidates(head(x), cand), usual)
+    torch.testing.assert_close(usual, plain(ids, all_positions=True))  # everything else is unchanged
     assert {n.split(".")[0] for n in set(dict(multi.named_parameters())) - set(dict(plain.named_parameters()))} \
         == {"step_heads"}
     assert not any(k.startswith("step_heads") for k in shared_state(multi))  # never exported for serving
@@ -37,7 +38,7 @@ def test_a_step_heads_loss_targets_the_song_that_many_steps_ahead():
     torch.manual_seed(1)
     T = torch.tensor([[3, 5, 7, 9, 2], [4, 6, -100, 8, 1]])  # chunks of 3 positions, the 5 songs after their first
     positions = torch.tensor([[True, True, True], [True, True, False]])
-    cand, real = candidate_set(T, 4, 12, torch.Generator().manual_seed(2))
+    cand, real = candidate_set(T, draw_random_songs(4, 12, torch.Generator().manual_seed(2)))
     logits, correction = torch.randn(2, 3, len(cand)), torch.randn(len(cand))
     one = torch.ones(1)
     got = multi_target_loss(logits, positions, T, one, cand, real, correction, offset=2)
@@ -63,7 +64,7 @@ def test_a_shifted_next_x_head_scores_the_next_songs_from_further_ahead():
     torch.manual_seed(3)
     T = torch.tensor([[3, 5, 7, 9, 2, 6], [4, 6, -100, 8, 1, 3]])  # 3 positions, the 6 songs after the first
     positions = torch.tensor([[True, True, True], [True, True, False]])
-    cand, real = candidate_set(T, 4, 12, torch.Generator().manual_seed(2))
+    cand, real = candidate_set(T, draw_random_songs(4, 12, torch.Generator().manual_seed(2)))
     logits, correction = torch.randn(2, 3, len(cand)), torch.randn(len(cand))
     w = torch.tensor([1.0, 0.8, 0.64])
     got = multi_target_loss(logits, positions, T, w, cand, real, correction, offset=1)

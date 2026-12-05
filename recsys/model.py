@@ -1,12 +1,14 @@
-"""SongRecommender: v1's Transformer, rebuilt in PyTorch.
+"""SongRecommender, the retriever: a Transformer that reads a playlist and scores every song as its next one.
 
-Song IDs -> embeddings + position embeddings -> stacked Transformer blocks ->
-last position's vector -> a score for every song in the catalog.
+Song IDs (+ their artist, album, duration and genre vectors) + position embeddings -> stacked Transformer blocks
+-> the playlist vector h at the last real song -> song j's score h . (song j's output vector) + bias_j
+(output_vectors). The playlist side and the song side only meet in that dot product, which is what lets a search
+index find the top songs without scoring them all (recsys/search.py).
 
-Matches v1's model.py layer for layer. Two v1 behaviours are settings, so
-v1-matching runs keep reproducing:
-  - scale_attention=False: attention scores are NOT divided by sqrt(embed_dim)
-    (v1 quirk, see SelfAttention)
+It started as v1's model rebuilt layer for layer in PyTorch, then gained song features, the playlist name,
+causal attention (every-position training), inputs padded after their songs, a mask vector for augmentation and
+multi-token prediction heads. v1's two quirks are still settings, so v1-matching runs keep reproducing:
+  - scale_attention=False: attention scores are NOT divided by sqrt(embed_dim) (see SelfAttention)
   - init="v1": weights start from v1's init, not PyTorch's (see _init_like_v1)
 """
 import math
@@ -105,7 +107,7 @@ class SongRecommender(nn.Module):
     whose artist has no genres gets a zero genre vector.
 
     predict_steps > 1 adds multi-token prediction heads (StepHead) for the songs 2, 3, ... steps
-    ahead, a training aid (step_logits); everything else, and serving, uses the usual head.
+    ahead, a training aid (scored in train.forward_several); everything else, and serving, uses the usual head.
     """
 
     def __init__(self, vocab_size, embed_dim, context_length, num_layers, dropout,
@@ -209,41 +211,27 @@ class SongRecommender(nn.Module):
         h = x if all_positions else last_real(x, lengths)
         if candidates is not None:  # sampled softmax: score only these songs
             return self.score_candidates(h, candidates)
-        logits = self.output(h)  # h . output row + bias, per song
-        # Every candidate song's feature vectors summed: (vocab_size, embed_dim)
-        candidates = [self.output_features[name](self.song_feature_ids(name)) for name in self.feature_names]
-        if self.output_genres is not None:
-            candidates.append(self.mean_vector(self.output_genres, self.song_genres))
-        if candidates:
-            logits = logits + h @ sum(candidates).T
-        return logits
+        vectors, bias = self.output_vectors()
+        return h @ vectors.T + bias
 
     def score_candidates(self, h, candidates):
         """Scores of the songs candidates (1-D IDs) for playlist vectors h (..., embed_dim): (..., len(candidates))."""
-        vectors = self.output.weight[candidates]
-        for name in self.feature_names:
-            vectors = vectors + self.output_features[name](self.song_feature_ids(name)[candidates])
-        if self.output_genres is not None:
-            vectors = vectors + self.mean_vector(self.output_genres, self.song_genres[candidates])
-        return h @ vectors.T + self.output.bias[candidates]
+        vectors, bias = self.output_vectors(candidates)
+        return h @ vectors.T + bias
 
-    def step_logits(self, ids, names, candidates):
-        """Training with multi-token prediction: the candidates' scores at every position from each head, the
-        usual one (the next song) first, then step_heads' (2, 3, ... steps ahead): a list of (batch, seq, C)."""
-        x = self.hidden_states(ids, names)
-        return [self.score_candidates(head(x), candidates) for head in [nn.Identity(), *self.step_heads]]
-
-    def output_vectors(self):
-        """(vectors (vocab, embed_dim), bias (vocab,)): each song's output row plus its feature
-        output vectors, and its bias, so h . vectors[j] + bias[j] is song j's score. Building these
-        once and scoring many playlist vectors against them is what ranking every song needs."""
-        vectors = self.output.weight
+    def output_vectors(self, ids=None):
+        """(vectors (n, embed_dim), bias (n,)) of the songs ids (1-D), or of every song (n = vocab): each song's
+        output row plus its feature output vectors, and its bias, so h . vectors[j] + bias[j] is its score. The
+        one place a song's output side is built: training scores a batch's candidates with it, ranking every song
+        (evaluation, the search index) builds it once for all songs and scores many playlist vectors against it."""
+        rows = slice(None) if ids is None else ids
+        vectors = self.output.weight[rows]
         for name in self.feature_names:
-            vectors = vectors + self.output_features[name](self.song_feature_ids(name))
+            vectors = vectors + self.output_features[name](self.song_feature_ids(name)[rows])
         if self.output_genres is not None:
-            vectors = vectors + torch.cat([self.mean_vector(self.output_genres, ids)
-                                           for ids in self.song_genres.split(GENRE_CHUNK)])
-        return vectors, self.output.bias
+            vectors = vectors + torch.cat([self.mean_vector(self.output_genres, genres)
+                                           for genres in self.song_genres[rows].split(GENRE_CHUNK)])
+        return vectors, self.output.bias[rows]
 
     def _init_like_v1(self):
         """Replace PyTorch's default starting weights with v1's.
@@ -283,38 +271,24 @@ def build_model(cfg, ds):
 
 @torch.no_grad()
 def rank_and_loss(model, X, N, Y, device, max_scores=2**26, lengths=None):
-    """For each window: the rank of its true next song among all songs (1 = top;
-    1 + songs scored strictly higher, as recsys.metrics.target_ranks) and its
-    cross-entropy loss. Computed on the device a chunk at a time, keeping only
-    ranks and losses, so the full (windows x catalog) score matrix never exists:
-    each chunk holds at most max_scores scores. lengths: real songs per row of X if
-    it is padded (data.window_inputs). Returns numpy (ranks, losses)."""
-    model.eval()
-    chunk = max(1, max_scores // model.output.out_features)
-    vectors, bias = model.output_vectors()  # once, not once per chunk
-    ranks, losses = [], []
-    for i in range(0, len(X), chunk):
-        y = torch.from_numpy(Y[i:i + chunk]).to(device)
-        n = None if lengths is None else torch.from_numpy(lengths[i:i + chunk]).to(device)
-        h = last_real(model.hidden_states(torch.from_numpy(X[i:i + chunk]).to(device),
-                                          torch.from_numpy(N[i:i + chunk]).to(device)), n)
-        logits = h @ vectors.T + bias
-        true = logits.gather(1, y[:, None])
-        ranks.append(((logits > true).sum(dim=1) + 1).cpu())
-        losses.append((torch.logsumexp(logits, dim=1) - true[:, 0]).cpu())
-    return torch.cat(ranks).numpy(), torch.cat(losses).numpy()
+    """For each window: the rank of its true next song Y among all songs and its cross-entropy loss, as
+    rank_targets with one target and no top songs. Returns numpy (ranks, losses)."""
+    ranks, losses, _ = rank_targets(model, X, N, Y[:, None], device, max_scores, lengths, k=0)
+    return ranks[:, 0], losses
 
 
 @torch.no_grad()
 def rank_targets(model, X, N, T, device, max_scores=2**26, lengths=None, k=10):
-    """For each case: the rank of each of its target songs T (cases, n) among all songs (1 = top, as
-    rank_and_loss; 0 where T is -1: no such target), the cross-entropy loss of its first target, and its top k
-    songs with its input songs left out (as served; k = 0: none, skipping the slow full-catalog top-k search).
-    Computed a chunk of cases at a time, like rank_and_loss. Returns numpy (ranks (cases, n), losses (cases,),
-    top (cases, k) or None)."""
+    """For each case: the rank of each of its target songs T (cases, n) among all songs (1 = top; 1 + songs scored
+    strictly higher, so ties go the true song's way; 0 where T is -1: no such target), the cross-entropy loss of its
+    first target, and its top k songs with its input songs left out (as served; k = 0: none, skipping the slow
+    full-catalog top-k search). Computed on the device a chunk of cases at a time, keeping only those, so the full
+    (cases x catalog) score matrix never exists: each chunk holds at most max_scores scores. lengths: real songs per
+    row of X if it is padded (data.window_inputs). Returns numpy (ranks (cases, n), losses (cases,), top (cases, k)
+    or None)."""
     model.eval()
     chunk = max(1, max_scores // model.output.out_features)
-    vectors, bias = model.output_vectors()
+    vectors, bias = model.output_vectors()  # once, not once per chunk
     ranks, losses, tops = [], [], []
     for i in range(0, len(X), chunk):
         x = torch.from_numpy(X[i:i + chunk]).to(device)
@@ -335,10 +309,9 @@ def rank_targets(model, X, N, T, device, max_scores=2**26, lengths=None, k=10):
 
 @torch.no_grad()
 def predict(model, X, N, device, batch_size=512):
-    """Logits for every row of X (numpy song IDs, with name word IDs N) as numpy, dropout off.
-
-    Runs in chunks: the full held-out logits would be 14,844 x 33,770 floats at once.
-    """
+    """Scores of every song for every row of X (numpy song IDs, with name word IDs N) as numpy, dropout off,
+    batch_size rows at a time. Holds the whole (rows x catalog) table, so only for small catalogs (the v1 check,
+    tests); ranking at scale uses rank_targets."""
     model.eval()
     chunks = [model(torch.from_numpy(X[i:i + batch_size]).to(device),
                     torch.from_numpy(N[i:i + batch_size]).to(device)).cpu()

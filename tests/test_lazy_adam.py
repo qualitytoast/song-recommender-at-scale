@@ -21,7 +21,7 @@ def model(seed=0):
 def batch_loss(m, X, Y, N, random_songs):
     """The p3 training loss for one batch: every position, sampled softmax."""
     Xt, Yt, Nt = (torch.from_numpy(a) for a in (X, Y, N))
-    cand, real = candidate_set(Yt, len(random_songs), VOCAB, None, random_songs=torch.from_numpy(random_songs))
+    cand, real = candidate_set(Yt, torch.from_numpy(random_songs))
     freq = torch.full((VOCAB,), 1 / VOCAB)
     logits = m(Xt, Nt, all_positions=True, candidates=cand)
     return sampled_softmax_loss(logits, Yt, cand, real,

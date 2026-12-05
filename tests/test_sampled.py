@@ -4,7 +4,7 @@ import torch
 from torch import nn
 
 from recsys.model import SongRecommender
-from recsys.sampled import candidate_set, log_q, random_probs, sampled_softmax_loss
+from recsys.sampled import candidate_set, draw_random_songs, log_q, random_probs, sampled_softmax_loss
 
 ARTIST = [0, 0, 1, 2, 2, 2, 1]
 GENRES = [[1, 2], [1, 0], [2, 0], [0, 0], [1, 2], [2, 0], [1, 0]]
@@ -32,14 +32,14 @@ def test_when_the_candidates_are_every_song_once_it_is_the_full_loss():
     torch.manual_seed(1)
     full = torch.randn(7, 7)                  # 7 predictions over a 7-song catalog
     Y = torch.tensor([3, 0, 6, 2, 5, 1, 4])   # every song is some prediction's answer, once
-    cand, real = candidate_set(Y, 0, 7, torch.Generator())
+    cand, real = candidate_set(Y, torch.tensor([], dtype=torch.long))  # no random songs
     got = sampled_softmax_loss(full[:, cand], Y, cand, real, torch.zeros(7))
     torch.testing.assert_close(got, nn.functional.cross_entropy(full, Y))
 
 
 def test_candidates_are_target_slots_then_random_songs():
     Y = torch.tensor([[3, 3, -100], [5, 1, 3]])
-    cand, real = candidate_set(Y, 4, 100, torch.Generator().manual_seed(0))
+    cand, real = candidate_set(Y, draw_random_songs(4, 100, torch.Generator().manual_seed(0)))
     assert cand[:6].tolist() == [3, 3, 0, 5, 1, 3] and len(cand) == 10
     assert real.tolist() == [True, True, False, True, True, True] + [True] * 4
 
@@ -72,6 +72,6 @@ def test_popularity_weighted_probs_and_their_log_q():
 
 def test_popularity_weighted_draws_follow_the_probabilities():
     probs = random_probs(torch.tensor([0.7, 0.2, 0.1, 0.0]), 1.0)
-    cand, _ = candidate_set(torch.full((1, 1), -100), 20000, 4, torch.Generator().manual_seed(0), probs)
-    share = torch.bincount(cand[1:], minlength=4).float() / 20000
+    songs = draw_random_songs(20000, 4, torch.Generator().manual_seed(0), probs)
+    share = torch.bincount(songs, minlength=4).float() / 20000
     torch.testing.assert_close(share, torch.tensor([0.7, 0.2, 0.1, 0.0]), atol=0.02, rtol=0)
