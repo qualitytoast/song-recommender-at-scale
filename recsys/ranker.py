@@ -875,8 +875,11 @@ def evaluate_ranker(config_path, seed, all_held_out=False, windows=None):
     val_cases = ScoredCases(ds, val, rc.target_songs, rc.target_decay, device, columns=10)
     val_all_ranks = final_target_ranks(val_reranked, val_ids, val_cases.T)
     val_ranks = val_all_ranks[:, 0]
-    retriever_all_ranks = final_target_ranks(scores, ids, cases.T)  # its own order within its shortlist
-    retriever_ranks = retriever_all_ranks[:, 0]                      # = its full ranks
+    # The retriever's own order within the same shortlist, so "alone" and "+ ranker" are measured alike. Its full
+    # ranks only without exclude_input: with it, input songs above the true song are gone, and a true song that is
+    # an input song is MISSED.
+    retriever_all_ranks = final_target_ranks(scores, ids, cases.T)
+    retriever_ranks = retriever_all_ranks[:, 0]
     pop, _ = popularity_scores(ds.windows.targets, len(ds.vocab))
     scored = lambda r: score(r, (rc.shortlist,))  # with recall at the shortlist size, whatever it is
     pair = f"retriever + ranker (top {rc.shortlist})"
