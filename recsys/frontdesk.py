@@ -39,7 +39,7 @@ from torch import nn
 from recsys.proto import shard_pb2, shard_pb2_grpc
 from recsys.rank_features import CandidateFeatures
 from recsys.ranker import drop_input_songs
-from recsys.recommender import MIX, Catalog, Stopwatch, load_shared, serving_ranker, serving_retriever
+from recsys.recommender import MIX, Catalog, Query, Stopwatch, load_shared, serving_ranker, serving_retriever
 from recsys.search import mixed_query_vectors
 from recsys.taste import blend
 from recsys.wire import pack, unpack
@@ -323,20 +323,18 @@ class ShardedRecommender(Catalog):
         return cands[best], rerank[best], clock.times, notes
 
     @torch.no_grad()
-    def recommend_batch(self, requests):
-        """recommend_ids for several (song IDs, name-word IDs[, mix[, taste, w]]) requests at once
-        (recsys.batching): each shard is asked once per round for the whole batch (every distinct song once),
-        and the models run
-        on all of them together, shorter inputs padded (and masked, as for any-length cases). Returns one
-        (ids, scores, timings, notes) per request, or a ShardsUnavailable for a request none of whose input
-        songs could be read."""
+    def recommend_batch(self, queries):
+        """recommend_ids for several requests (recommender.Query) at once (recsys.batching): each shard is asked
+        once per round for the whole batch (every distinct song once), and the models run on all of them
+        together, shorter inputs padded (and masked, as for any-length cases). Returns one (ids, scores, timings,
+        notes) per request, or a ShardsUnavailable for a request none of whose input songs could be read."""
         clock = Stopwatch(self.device)
         s, device, songs, n_shards = self.settings, self.device, self.settings["songs"], len(self.stubs)
-        Xs = [np.asarray(r[0][-s["input_length"]:], dtype=np.int64) for r in requests]
-        names = [np.asarray(r[1], dtype=np.int64).reshape(-1) for r in requests]
-        mixes = np.array([r[2] if len(r) > 2 else MIX for r in requests], dtype=np.float64)
-        tastes = [r[3] if len(r) > 3 else None for r in requests]
-        ws = np.array([r[4] if len(r) > 4 and r[3] is not None else 0.0 for r in requests], dtype=np.float64)
+        Xs = [np.asarray(q.song_ids[-s["input_length"]:], dtype=np.int64) for q in queries]
+        names = [np.asarray(q.name_ids, dtype=np.int64).reshape(-1) for q in queries]
+        mixes = np.array([q.mix for q in queries], dtype=np.float64)
+        tastes = [q.taste for q in queries]
+        ws = np.array([q.w if q.taste is not None else 0.0 for q in queries], dtype=np.float64)
         missing, shard_calls = set(), []
         # 1. the rows of every input song of the batch
         uniq_in = np.unique(np.concatenate(Xs))
@@ -373,7 +371,7 @@ class ShardedRecommender(Catalog):
         missing |= failed
         replies = [r for r in replies if r is not None]
         if not replies:
-            return [ShardsUnavailable("no shard answered the search")] * len(requests)
+            return [ShardsUnavailable("no shard answered the search")] * len(queries)
         id_parts, score_parts = [unpack(r.ids) for r in replies], [unpack(r.scores) for r in replies]
         merged = [merge_top([p[r:r + 1] for p in id_parts], [p[r:r + 1] for p in score_parts], k) for r in range(B)]
         cands, scores = np.concatenate([m[0] for m in merged]), np.concatenate([m[1] for m in merged])

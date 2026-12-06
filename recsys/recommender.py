@@ -22,6 +22,7 @@ import threading
 import time
 from collections import ChainMap
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import torch
@@ -80,6 +81,17 @@ def pick_top(ids, scores, song_artist, max_per_artist, k=TOP):
     if len(chosen) < k:
         chosen = np.sort(np.concatenate([chosen, np.flatnonzero(~keep)[:k - len(chosen)]]))
     return ids[chosen], scores[chosen]
+
+
+class Query(NamedTuple):
+    """One request's model inputs: its song IDs (oldest first), its name-word IDs ((1, width), Catalog.encode_name),
+    how much the retriever's guesses after earlier songs count (MIX), and a taste vector pulling the search toward a
+    listener with weight w (recsys.taste.blend; None and 0.0: not personalized)."""
+    song_ids: list
+    name_ids: np.ndarray
+    mix: float = MIX
+    taste: np.ndarray | None = None
+    w: float = 0.0
 
 
 class NoKnownSongs(ValueError):
@@ -367,7 +379,7 @@ class Catalog:
         taste, w = (profile.taste, profile.w) if profile else (None, 0.0)
         if self.batcher is not None:
             deadline = self.admission.deadline(arrived) if self.admission else None
-            ids, scores, times, notes = self.batcher.submit(([i for _, i in used], name_ids, mix, taste, w), deadline)
+            ids, scores, times, notes = self.batcher.submit(Query([i for _, i in used], name_ids, mix, taste, w), deadline)
         else:
             with self.lock:
                 if self.admission:
