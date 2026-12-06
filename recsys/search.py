@@ -80,10 +80,6 @@ class ExactSearch:
         self.device = device
         self.chunk = max(1, max_scores // len(vectors))
 
-    def sync(self):
-        if self.device.type == "mps":
-            torch.mps.synchronize()
-
     @torch.no_grad()
     def search(self, queries, k):
         ids, scores = [], []

@@ -28,7 +28,6 @@ import numpy as np
 import torch
 from torch import nn
 
-from recsys.admission import Overloaded  # noqa: F401  (raised through compute)
 from recsys.tracing import GC
 from recsys.bundle import name_key
 from recsys.data import encode_names

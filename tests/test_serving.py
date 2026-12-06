@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from recsys.export import write_manifest
+from recsys.bundle import write_manifest
 from recsys.rank_features import CandidateFeatures
 from recsys.ranker import build_shortlists, feature_fn, rerank
 from recsys.recommender import NoKnownSongs, Recommender, pick_top

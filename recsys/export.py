@@ -39,7 +39,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from recsys.bundle import file_fingerprint, name_index, write_manifest  # noqa: F401  (write_manifest: also used from here)
+from recsys.bundle import file_fingerprint, name_index, write_manifest
 from recsys.data import concat_playlists
 from recsys.mpd_store import load_store
 from recsys.rank_features import GROUPS, pair_counts
@@ -170,7 +170,6 @@ def export(ranker_config, seed=1, out_root="bundles", max_per_artist=MAX_PER_ART
     return write_bundle(out_root, Path(ranker_config).stem, retriever, ranker, settings, ds.vocab, ds.names,
                         ds.artist_names, ds.name_words, pairs, playlist_counts(cfg, ds.vocab, listens), device,
                         song_albums(cfg, ds.vocab))
-
 
 
 if __name__ == "__main__":
