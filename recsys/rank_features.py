@@ -32,7 +32,6 @@ predict into its inputs.
 import numpy as np
 import torch
 
-from recsys.pair_table import PAIR_WINDOW, pair_counts  # noqa: F401  (also used from here)
 
 GROUPS = {
     "retriever_score": ["score_gap", "log_rank"],
@@ -90,7 +89,7 @@ class CandidateFeatures:
     def __init__(self, groups, vocab_size, popularity, pairs, device, durations_ms=None, members=None,
                  song_artist=None, song_album=None, song_genres=None):
         """vocab_size songs; popularity (vocab,) counts, or None if "popularity" isn't used; pairs (keys,
-        counts) from pair_counts; durations_ms (vocab,) song lengths, for song_length; members from
+        counts) from pair_table.pair_counts; durations_ms (vocab,) song lengths, for song_length; members from
         membership_keys, for neighbours; song_artist, song_album (vocab,) and song_genres (vocab, k) IDs,
         for overlap and history (from_retriever reads them from a retriever)."""
         unknown = sorted(set(groups) - set(GROUPS))
@@ -192,7 +191,7 @@ class CandidateFeatures:
         return same(self.artist), same(self.album), genre_match
 
     def after_counts(self, songs, cands):
-        """(b, C, M): how often each candidate came 1 to PAIR_WINDOW songs after each of songs
+        """(b, C, M): how often each candidate came 1 to pair_table.PAIR_WINDOW songs after each of songs
         (b, M) in part-A playlists; 0 for -1 (no song)."""
         if len(self.keys) == 0:
             return torch.zeros(*cands.shape, songs.shape[1], device=cands.device)

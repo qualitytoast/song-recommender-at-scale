@@ -74,15 +74,16 @@ import torch
 from torch import nn
 
 from recsys.baselines import popularity_ranks, popularity_scores
-from recsys.bundle import file_fingerprint  # noqa: F401  (also used from here, by recsys.export)
+from recsys.bundle import file_fingerprint
 from recsys.config import load_config
 from recsys.data import build_dataset, case_targets
 from recsys.evaluate import (by_length, eval_file, evaluation_config, playlist_scores, print_by_length,
                              print_playlist_scores, score)
 from recsys.lazy_adam import LazyAdamW, is_table, lr_groups, used_rows
 from recsys.model import build_model, rank_and_loss
+from recsys.pair_table import pair_counts
 from recsys.rank_features import (GROUPS, CandidateFeatures, history_matrix, membership_keys, neighbour_lists,
-                                  pair_counts, playlist_vectors)
+                                  playlist_vectors)
 from recsys.search import ExactSearch, SearchWorker, query_vectors, song_vectors
 from recsys.metrics import target_weights
 from recsys.train import EarlyStopping, EvalSchedule, ScoredCases, git_state, pick_device, run_dir_for

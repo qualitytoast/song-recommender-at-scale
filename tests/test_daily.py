@@ -9,7 +9,7 @@ import pytest
 from recsys.daily import (AB, DAY, NewSong, Seen, Served, Update, apply_dump, catalog_sessions, chain,
                           fresh_extract, involving_new, standins, with_pairs)
 from recsys.listenbrainz import dump_window, song_key
-from recsys.rank_features import pair_counts
+from recsys.pair_table import pair_counts
 from tests.test_listenbrainz import dump_bytes, listen_line
 
 END = calendar.timegm((2026, 11, 2, 0, 0, 0))

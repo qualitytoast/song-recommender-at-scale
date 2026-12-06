@@ -8,8 +8,8 @@ from recsys.data import Cases
 from recsys.model import SongRecommender
 from types import SimpleNamespace
 
-from recsys.rank_features import (GROUPS, CandidateFeatures, history_matrix, membership_keys, pair_counts,
-                                  playlist_vectors)
+from recsys.pair_table import pair_counts
+from recsys.rank_features import GROUPS, CandidateFeatures, history_matrix, membership_keys, playlist_vectors
 from recsys.ranker import (CandidateRanker, RankerConfig, drop_input_songs, freeze_tables, ranker_validation,
                            shortlist_ranks)
 
