@@ -151,7 +151,6 @@ def evaluate(config_path, train_seed, all_held_out=False, windows=None):
 
     pop, counts = popularity_scores(ds.windows.targets, len(ds.vocab))  # training targets only
 
-
     # Older checkpoints (validated once per epoch) store "epoch" instead of "check".
     best_check = checkpoint.get("check", checkpoint.get("epoch"))
     results = {"best_check": best_check}
@@ -160,16 +159,13 @@ def evaluate(config_path, train_seed, all_held_out=False, windows=None):
         # the held-out windows early stopping never saw
         results["validation subset"] = score(model_ranks(ds.val))
         results["held-out minus validation"] = score(model_ranks(ds.test.take(slice(len(ds.val), None))))
+        held_out_ranks, held_out_playlist = model_ranks(ds.test), {}
     else:  # separate playlists
         t = cfg.train
         cases = ScoredCases(ds, ds.val, t.target_songs, t.target_decay, device, columns=10)
         ranks, _, top = cases.rank(model)
         results["validation"] = {**score(ranks[:, 0]), **playlist_scores(cases, ranks, top)}
-    if cfg.data.validation == "held_out_prefix":
-        held_out_ranks = model_ranks(ds.test)
-        held_out_playlist = {}
-    else:
-        cases = ScoredCases(ds, ds.test, cfg.train.target_songs, cfg.train.target_decay, device, columns=10)
+        cases = ScoredCases(ds, ds.test, t.target_songs, t.target_decay, device, columns=10)
         ranks, _, top = cases.rank(model)
         held_out_ranks, held_out_playlist = ranks[:, 0], playlist_scores(cases, ranks, top)
     results["full held-out"] = {**score(held_out_ranks), **held_out_playlist}  # any-length cases: the headline
