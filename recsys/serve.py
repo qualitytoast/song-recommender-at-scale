@@ -175,7 +175,7 @@ def create_app(bundle, device="cpu", shards=None, deadline=2.0, redis_url=None, 
             rec = ShardedRecommender(bundle, shards, device, deadline, update=update, share=share)
             if batch > 1:
                 from recsys.batching import Batcher
-                rec.batcher = Batcher(rec.recommend_batch, batch, batch_wait_ms)
+                rec.batcher = Batcher(rec.recommend_batch, batch, batch_wait_ms, admission)
         else:
             rec = Recommender(bundle, device)
         try:

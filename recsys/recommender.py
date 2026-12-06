@@ -384,9 +384,8 @@ class Catalog:
         ranker's scores before the top 10 are picked."""
         arrived = time.monotonic() if arrived is None else arrived
         taste, w = (profile.taste, profile.w) if profile else (None, 0.0)
-        if self.batcher is not None:
-            deadline = self.admission.deadline(arrived) if self.admission else None
-            ids, scores, times, notes = self.batcher.submit(Query([i for _, i in used], name_ids, mix, taste, w), deadline)
+        if self.batcher is not None:  # dropped there if it waited too long (the batcher's admission)
+            ids, scores, times, notes = self.batcher.submit(Query([i for _, i in used], name_ids, mix, taste, w), arrived)
         else:
             with self.lock:
                 if self.admission:

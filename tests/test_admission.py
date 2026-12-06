@@ -33,12 +33,13 @@ def test_a_request_that_waited_too_long_is_dropped():
 
 
 def test_the_batcher_drops_requests_past_their_deadline_without_computing_them():
-    computed = []
-    batcher = Batcher(lambda requests: computed.extend(requests) or [r * 10 for r in requests], wait_ms=1)
-    assert batcher.submit(3, deadline=time.monotonic() + 5) == 30
+    computed, admission = [], Admission(max_pending=8, max_wait_ms=100)
+    batcher = Batcher(lambda requests: computed.extend(requests) or [r * 10 for r in requests], wait_ms=1,
+                      admission=admission)
+    assert batcher.submit(3, arrived=time.monotonic()) == 30
     with pytest.raises(Overloaded):
-        batcher.submit(4, deadline=time.monotonic() - 1)
-    assert computed == [3] and batcher.report()["dropped_waited_too_long"] == 1
+        batcher.submit(4, arrived=time.monotonic() - 1)
+    assert computed == [3] and admission.report()["rejected_waited"] == 1  # counted where /health reads it
 
 
 def test_one_at_a_time_a_request_that_waited_too_long_is_dropped(bundle):
