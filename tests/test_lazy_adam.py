@@ -1,7 +1,7 @@
 import numpy as np
 import torch
 
-from recsys.lazy_adam import LazyAdamW, is_table, used_rows
+from recsys.lazy_adam import LazyAdamW, chunk_rows, is_table
 from recsys.model import SongRecommender
 from recsys.ranker import CandidateRanker, ranker_rows
 from recsys.sampled import candidate_set, log_q, random_probs, sampled_softmax_loss
@@ -36,8 +36,7 @@ def batch(rng):
 
 
 def rows_for(X, Y, N, random_songs):
-    candidates = np.concatenate([np.clip(Y.ravel(), 0, None), random_songs])
-    return used_rows(X, candidates, N, {"artist": ARTIST}, GENRES, "cpu")
+    return chunk_rows(X, Y, Y, random_songs, N, {"artist": ARTIST}, GENRES, "cpu")
 
 
 def test_no_gradient_is_ever_dropped():
@@ -86,6 +85,17 @@ def test_unused_rows_never_change_and_used_rows_do():
         assert same == (i not in song_rows)  # used rows move (decay alone moves them), others don't
     assert torch.equal(m.output.weight[9], before["output.weight"][9])  # song 9 wasn't a candidate
     assert not torch.equal(m.position_embedding.weight, before["position_embedding.weight"])  # shared: AdamW
+
+
+def test_padding_does_not_count_as_song_0():
+    # Padded inputs hold 0 and padded targets -100, but 0 is also a real song: a chunk with padding must not
+    # mark song 0 (or its artist, its genres) used. Song 1's genres are [1, 0]: genre row 0 is the padding row.
+    X, Y, N = np.array([[3, 4, 0]]), np.array([[4, 5, -100]]), np.array([[1, 0]])
+    rows = rows_for(X, Y, N, np.array([6]))
+    assert rows["song_embedding.weight"].tolist() == [3, 4]
+    assert rows["output.weight"].tolist() == rows["output.bias"].tolist() == [4, 5, 6]
+    assert rows["input_features.artist.weight"].tolist() == [2]   # songs 3, 4: not song 0's artist 0
+    assert 0 not in rows["output_features.artist.weight"].tolist()
 
 
 # --- the second-stage ranker: the retriever's tables under "retriever.", candidates on the input side ---

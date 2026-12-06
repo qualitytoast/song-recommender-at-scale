@@ -104,3 +104,12 @@ def used_rows(context, candidates, names, song_features, song_genres, device):
         rows["input_genres.weight"] = unique(song_genres[context])
         rows["output_genres.weight"] = unique(song_genres[candidates])
     return rows
+
+
+def chunk_rows(inputs, next_songs, targets, random_songs, names, song_features, song_genres, device):
+    """used_rows for a batch of every-position training chunks (numpy in), padding left out: padded inputs hold
+    0 and padded targets -100, and 0 is also a real song's ID. An input position is real where its next song
+    (next_songs, the chunks' targets) isn't -100; targets (next_songs, or the wider table of the songs ahead when
+    training on several) count where >= 0; then the batch's random songs."""
+    candidates = np.concatenate([targets[targets >= 0], random_songs])
+    return used_rows(inputs[next_songs != -100], candidates, names, song_features, song_genres, device)

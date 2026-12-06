@@ -141,7 +141,7 @@ def test_store_dataset_equals_json_dataset(tmp_path):
                    {"test_max_windows": 25, "input_length": 6}]:
         from_json = build_dataset(config(raw, genres, **kwargs))
         from_store = build_dataset(config(tmp_path / "store", genres, **kwargs))
-        assert len(from_json.Y_train) > 50 and len(from_json.Yc_train) > 20  # a real test, not empty data
+        assert len(from_json.windows) > 50 and len(from_json.chunks) > 20  # a real test, not empty data
         assert_same_dataset(from_json, from_store)
 
 
@@ -176,8 +176,8 @@ def test_ranker_split_keeps_vocab_and_held_out_and_splits_training_playlists(tmp
     assert len(whole.rank) == 0 and len(split.rank) > 0
     # the retriever's windows plus the ranker's windows are exactly the unsplit training windows
     rows = lambda X, Y: sorted(map(tuple, np.column_stack([X, Y]).tolist()))
-    assert rows(np.concatenate([split.X_train, split.rank.context]),
-                np.concatenate([split.Y_train, split.rank.targets])) == rows(whole.X_train, whole.Y_train)
+    assert rows(np.concatenate([split.windows.inputs, split.rank.context]),
+                np.concatenate([split.windows.targets, split.rank.targets])) == rows(whole.windows.inputs, whole.windows.targets)
 
 
 def test_window_histories_point_at_each_windows_own_context(tmp_path):

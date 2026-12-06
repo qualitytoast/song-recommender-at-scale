@@ -33,7 +33,7 @@ from recsys.data import (build_dataset, case_playlists, case_targets, chunk_targ
                          last_positions)
 from recsys.augment import augment_plan, ignored_targets
 from recsys.metrics import artist_variety, gains_from_ranks, later_precision, multi_target_gains, target_weights
-from recsys.lazy_adam import LazyAdamW, used_rows
+from recsys.lazy_adam import LazyAdamW, chunk_rows
 from recsys.sampled import (candidate_set, draw_random_songs, log_q, multi_target_loss, random_probs,
                             sampled_softmax_loss)
 from recsys.model import build_model, rank_targets
@@ -43,7 +43,13 @@ def pick_device():
     return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
 
-def make_optimizer(params, t):
+def make_optimizer(model, t):
+    """The optimizer t.optimizer names, for every parameter of model."""
+    if t.optimizer == "lazy_adamw":  # AdamW on only the table rows each batch uses (recsys/lazy_adam.py)
+        assert t.objective == "every_position" and t.softmax == "sampled" and not t.augmenting, \
+            "lazy_adamw is implemented for the p3 training setup"
+        return LazyAdamW(model, t.lr, t.weight_decay)
+    params = model.parameters()
     if t.optimizer == "sgd":
         # Same update as v1's SGD: w -= lr * (grad + weight_decay * w)
         return torch.optim.SGD(params, lr=t.lr, weight_decay=t.weight_decay)
@@ -143,11 +149,13 @@ class ScoredCases:
 
     def scores(self, model, sample=CHECK_SAMPLE):
         """A validation check: the loss and NDCG@10s over every case, later@10 and artist variety over the first
-        `sample` cases."""
-        ranks, losses, _ = self.rank(model, k=0)
-        rows = np.arange(min(sample, len(self.T)))
-        top = self.rank(model, rows)[2]
-        return {"loss": float(losses.mean()), **self.summary(ranks), **self.top_summary(top, rows)}
+        `sample` cases. Each case is scored once: the first `sample` with their top 10, the rest without."""
+        first, rest = np.arange(min(sample, len(self.T))), np.arange(min(sample, len(self.T)), len(self.T))
+        ranks, losses, top = self.rank(model, first)
+        if len(rest):
+            rest_ranks, rest_losses, _ = self.rank(model, rest, k=0)
+            ranks, losses = np.concatenate([ranks, rest_ranks]), np.concatenate([losses, rest_losses])
+        return {"loss": float(losses.mean()), **self.summary(ranks), **self.top_summary(top, first)}
 
     def summary(self, ranks, top=None):
         """The NDCG@10s from target ranks (cases, columns) (0: no target; a missed shortlist's MISSED counts as not
@@ -198,6 +206,7 @@ def run_dir_for(config_path, train_seed):
 
 def train(config_path, train_seed):
     cfg = load_config(config_path)
+    t = cfg.train
     run_dir = run_dir_for(config_path, train_seed)
     run_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy(config_path, run_dir / "config.toml")
@@ -207,31 +216,24 @@ def train(config_path, train_seed):
     device = pick_device()
     ds = build_dataset(cfg)
     model = build_model(cfg, ds).to(device)
-    lazy = cfg.train.optimizer == "lazy_adamw"
-    if lazy:  # AdamW on only the table rows each batch uses (recsys/lazy_adam.py)
-        assert cfg.train.objective == "every_position" and cfg.train.softmax == "sampled" \
-            and not cfg.train.augmenting, "lazy_adamw is implemented for the p3 training setup"
-        optimizer = LazyAdamW(model, cfg.train.lr, cfg.train.weight_decay)
-    else:
-        optimizer = make_optimizer(model.parameters(), cfg.train)
-    stopper = EarlyStopping(cfg.train.min_checks, cfg.train.patience)
+    lazy = t.optimizer == "lazy_adamw"
+    optimizer = make_optimizer(model, t)
+    stopper = EarlyStopping(t.min_checks, t.patience)
 
-    t = cfg.train
     every_position = t.objective == "every_position"
     # Training examples: windows (one target each) or chunks (a target at every position).
-    X_train, Y_train, N_train = ((ds.Xc_train, ds.Yc_train, ds.Nc_train) if every_position
-                                 else (ds.X_train, ds.Y_train, ds.N_train))
-    X_cpu, Y_cpu, N_cpu = X_train, Y_train, N_train  # numpy copies: the CPU works out which rows a batch uses
+    examples = ds.chunks if every_position else ds.windows
+    X_cpu, Y_cpu, N_cpu = examples.inputs, examples.targets, examples.names  # the CPU works out which rows a batch uses
     song_features = {name: ds.song_features[name][0] for name in model.feature_names}
-    X_train, Y_train, N_train = (torch.from_numpy(a).to(device) for a in (X_train, Y_train, N_train))
-    # Real targets per training example, on the CPU: counting a batch's targets for the
-    # validation schedule then needs no GPU -> CPU wait. Counted before augmentation,
-    # so one epoch is the same number of targets with or without it.
-    example_targets = (Y_train != -100).reshape(len(Y_train), -1).sum(dim=1).cpu()
+    X_train, Y_train, N_train = (torch.from_numpy(a).to(device) for a in (X_cpu, Y_cpu, N_cpu))
+    # Real targets per training example, counted from the CPU copy and kept there: counting a batch's targets for
+    # the validation schedule then needs no GPU -> CPU wait. Counted before augmentation, so one epoch is the same
+    # number of targets with or without it.
+    example_targets = torch.from_numpy((Y_cpu != -100).reshape(len(Y_cpu), -1).sum(axis=1))
     n_targets = int(example_targets.sum())
     shuffle_gen = torch.Generator().manual_seed(train_seed)  # batch order
     augment_gen = torch.Generator().manual_seed(train_seed + 1_000_000)  # augmentation draws
-    n, batch_size = len(X_train), cfg.train.batch_size
+    n, batch_size = len(X_train), t.batch_size
     vocab_size, sampled = len(ds.vocab), t.softmax == "sampled"
     if sampled:  # how often each song is a training target, for the logQ correction
         counts = torch.bincount(Y_train[Y_train != -100], minlength=vocab_size).float()
@@ -327,7 +329,7 @@ def train(config_path, train_seed):
         return stop
 
     stop = False
-    for epoch in range(cfg.train.epochs):
+    for epoch in range(t.epochs):
         model.train()  # dropout on
         order_cpu = torch.randperm(n, generator=shuffle_gen)
         order = order_cpu.to(device)
@@ -342,7 +344,7 @@ def train(config_path, train_seed):
                 if every_position:
                     Y = Y.masked_fill(ignored_targets(hidden, mid_shuffle.to(device)), -100)
             if several:  # the next target_songs songs (and, per extra head, the song further ahead)
-                T_cpu = chunk_targets(ds.fit_songs, ds.fit_offsets, ds.Gc_train[order_cpu[i:i + batch_size].numpy()],
+                T_cpu = chunk_targets(ds.fit_songs, ds.fit_offsets, ds.chunks.starts[order_cpu[i:i + batch_size].numpy()],
                                       width)
                 T = torch.from_numpy(T_cpu).to(device)
                 random_songs = draw_random_songs(t.sampled_negatives, vocab_size, negative_gen, draw_probs)
@@ -363,10 +365,9 @@ def train(config_path, train_seed):
             loss.backward()
             if lazy:
                 idx_cpu = order_cpu[i:i + batch_size].numpy()
-                targets_cpu = T_cpu if several else Y_cpu[idx_cpu]
-                candidates_cpu = np.concatenate([np.clip(targets_cpu.ravel(), 0, None), random_songs.numpy()])
-                optimizer.step(used_rows(X_cpu[idx_cpu], candidates_cpu, N_cpu[idx_cpu], song_features,
-                                         ds.song_genres if model.input_genres is not None else None, device))
+                optimizer.step(chunk_rows(X_cpu[idx_cpu], Y_cpu[idx_cpu], T_cpu if several else Y_cpu[idx_cpu],
+                                          random_songs.numpy(), N_cpu[idx_cpu], song_features,
+                                          ds.song_genres if model.input_genres is not None else None, device))
             else:
                 optimizer.step()
             loss_sum += loss.detach() * (Y != -100).sum()
