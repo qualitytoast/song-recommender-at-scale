@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 
 from recsys.config import load_config  # noqa: E402
 from recsys.data import build_dataset  # noqa: E402
-from recsys.lazy_adam import LazyAdamW, chunk_rows  # noqa: E402
+from recsys.lazy_adam import chunk_rows  # noqa: E402
 from recsys.model import build_model  # noqa: E402
 from recsys.sampled import (candidate_set, draw_random_songs, log_q, random_probs,  # noqa: E402
                             sampled_softmax_loss)
@@ -75,7 +75,7 @@ def main():
         for n, p in model.named_parameters():
             if per_id_table(n, p, len(ds.vocab)):
                 p.requires_grad_(False)
-    optimizer = LazyAdamW(model, t.lr, t.weight_decay) if lazy else make_optimizer(model.parameters(), t)
+    optimizer = make_optimizer(model, t)
     song_features = {name: ds.song_features[name][0] for name in model.feature_names}
     X, Y, N = (torch.from_numpy(a).to(device) for a in (ds.chunks.inputs, ds.chunks.targets, ds.chunks.names))
     V, B = len(ds.vocab), args.batch_size or t.batch_size

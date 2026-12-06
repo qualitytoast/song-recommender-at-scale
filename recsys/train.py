@@ -43,7 +43,13 @@ def pick_device():
     return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
 
-def make_optimizer(params, t):
+def make_optimizer(model, t):
+    """The optimizer t.optimizer names, for every parameter of model."""
+    if t.optimizer == "lazy_adamw":  # AdamW on only the table rows each batch uses (recsys/lazy_adam.py)
+        assert t.objective == "every_position" and t.softmax == "sampled" and not t.augmenting, \
+            "lazy_adamw is implemented for the p3 training setup"
+        return LazyAdamW(model, t.lr, t.weight_decay)
+    params = model.parameters()
     if t.optimizer == "sgd":
         # Same update as v1's SGD: w -= lr * (grad + weight_decay * w)
         return torch.optim.SGD(params, lr=t.lr, weight_decay=t.weight_decay)
@@ -208,12 +214,7 @@ def train(config_path, train_seed):
     ds = build_dataset(cfg)
     model = build_model(cfg, ds).to(device)
     lazy = cfg.train.optimizer == "lazy_adamw"
-    if lazy:  # AdamW on only the table rows each batch uses (recsys/lazy_adam.py)
-        assert cfg.train.objective == "every_position" and cfg.train.softmax == "sampled" \
-            and not cfg.train.augmenting, "lazy_adamw is implemented for the p3 training setup"
-        optimizer = LazyAdamW(model, cfg.train.lr, cfg.train.weight_decay)
-    else:
-        optimizer = make_optimizer(model.parameters(), cfg.train)
+    optimizer = make_optimizer(model, cfg.train)
     stopper = EarlyStopping(cfg.train.min_checks, cfg.train.patience)
 
     t = cfg.train
