@@ -296,7 +296,7 @@ class ShardedRecommender(Catalog):
         missing |= failed
         replies = [r for r in replies if r is not None]
         if not replies:
-            return [ShardsUnavailable("no shard answered the search")] * len(queries)
+            return [ShardsUnavailable("no shard answered the search") for _ in queries]  # each its own (see batching)
         id_parts, score_parts = [unpack(r.ids) for r in replies], [unpack(r.scores) for r in replies]
         merged = [merge_top([p[r:r + 1] for p in id_parts], [p[r:r + 1] for p in score_parts], k) for r in range(B)]
         cands, scores = np.concatenate([m[0] for m in merged]), np.concatenate([m[1] for m in merged])

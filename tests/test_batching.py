@@ -129,3 +129,24 @@ def test_a_closed_batcher_answers_whats_queued_then_ends_its_thread():
     assert sorted(answers) == [0, 2, 4] and not batcher.thread.is_alive()
     with pytest.raises(Overloaded, match="replaced"):
         batcher.submit(5)  # a request after the switch is turned away, not left waiting forever
+
+
+def test_each_request_of_a_failed_batch_gets_its_own_error():
+    def broken(batch):
+        raise KeyError("boom")
+    batcher = Batcher(broken, max_batch=4, wait_ms=50)
+    errors = []
+
+    def ask(r):
+        try:
+            batcher.submit(r)
+        except RuntimeError as e:
+            errors.append(e)
+    threads = [threading.Thread(target=ask, args=(r,)) for r in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    batcher.close()
+    assert len(errors) == 3 and len({id(e) for e in errors}) == 3  # one object each: tracebacks don't mix
+    assert all(isinstance(e.__cause__, KeyError) and "KeyError" in str(e) for e in errors)

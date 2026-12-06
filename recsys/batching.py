@@ -11,6 +11,15 @@ from concurrent.futures import Future
 from recsys.admission import Overloaded
 
 
+def batch_failed(error):
+    """One request's own error for a batch that failed as a whole, caused by `error`. Each waiting thread raises
+    its request's error, and raising one exception object in several threads at once tangles their tracebacks
+    together in it."""
+    own = RuntimeError(f"its batch failed: {type(error).__name__}: {error}")
+    own.__cause__ = error
+    return own
+
+
 class Batcher:
     def __init__(self, run_batch, max_batch=16, wait_ms=2.0, admission=None):
         """run_batch(list of requests) -> one result per request (an Exception for a failed one). admission: a
@@ -68,8 +77,8 @@ class Batcher:
             self.sizes.append(len(batch))
             try:
                 results = self.run_batch([request for request, _ in batch])
-            except Exception as e:  # the whole batch failed: each request gets the error
-                results = [e] * len(batch)
+            except Exception as e:  # the whole batch failed (a request's own error comes back as its result)
+                results = [batch_failed(e) for _ in batch]
             for (_, future), result in zip(batch, results):
                 future.set_exception(result) if isinstance(result, Exception) else future.set_result(result)
 

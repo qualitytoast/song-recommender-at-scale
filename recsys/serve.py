@@ -62,7 +62,8 @@ WEB = Path(__file__).resolve().parents[1] / "web"
 
 
 class RecommendRequest(BaseModel):
-    songs: list[str]          # Spotify track URIs or "Track - Artist" text, oldest first; the last 10 known are read
+    songs: list[str]          # Spotify track URIs or "Track - Artist" text, oldest first; the last known ones are read,
+    #                           as many as the bundle's input_length (settings.json)
     name: str | None = None   # the playlist's name, if it has one
     # None: the bundle's default (settings.json; recommender.MAX_PER_ARTIST and MIX if it has none)
     max_per_artist: int | None = Field(None, ge=0, le=TOP)  # at most this many of the 10 by one artist (0: any)

@@ -376,13 +376,12 @@ class Catalog:
         return {"recommendations": recommendations, **answer, **shown, "cached": False,
                 "timings_ms": {k: round(v, 3) for k, v in times.items()}, **traced(notes.get("shard_calls", []))}
 
-    def compute(self, used, name_ids, arrived=None, max_per_artist=MAX_PER_ARTIST, mix=MIX, profile=None):
+    def compute(self, used, name_ids, arrived, max_per_artist, mix, profile):
         """(timings, the top 10 as dicts (pick_top), notes) for the resolved songs `used` and name-word IDs;
         in a batch with other requests if a batcher is set, else one request at a time. With an admission
-        policy, a request that waited too long to start raises Overloaded instead. With a profile
-        (recsys.taste), its taste vector pulls the query and its artist bonus and skip penalty adjust the
-        ranker's scores before the top 10 are picked."""
-        arrived = time.monotonic() if arrived is None else arrived
+        policy, a request that waited too long to start (arrived: time.monotonic()) raises Overloaded instead.
+        With a profile (recsys.taste), its taste vector pulls the query and its artist bonus and skip penalty
+        adjust the ranker's scores before the top 10 are picked."""
         taste, w = (profile.taste, profile.w) if profile else (None, 0.0)
         if self.batcher is not None:  # dropped there if it waited too long (the batcher's admission)
             ids, scores, times, notes = self.batcher.submit(Query([i for _, i in used], name_ids, mix, taste, w), arrived)
@@ -412,7 +411,7 @@ class Recommender(Catalog):
         self.ranker = serving_ranker(s, inputs("ranker_song_inputs")).to(self.device)
         load_shared(self.ranker, torch.load(self.path / "ranker_shared.pt", weights_only=True))
         self.features = CandidateFeatures(s["features"], s["songs"], None, (self.load("pair_keys"),
-                                          self.load("pair_counts")), self.device, song_artist=self.load("song_artist"),
+                                          self.load("pair_counts")), self.device, song_artist=self.song_artist,
                                           song_album=self.load("song_album"), song_genres=self.load("song_genres"))
         self.search = SearchWorker()
         self.search.load("songs", (self.path / "search_index.faiss").resolve(), s["ivf_nprobe"])
