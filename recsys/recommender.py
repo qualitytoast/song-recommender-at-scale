@@ -428,6 +428,8 @@ class Recommender(Catalog):
         ids, scores = self.search.search("songs", h, s["shortlist"] + extra)
         if s["exclude_input"]:
             ids, scores = drop_input_songs(ids, scores, X, None, s["shortlist"])
+        found = ids[0] >= 0  # FAISS's empty slots (-1), last: the searched clusters held fewer than k songs
+        ids, scores = ids[:, found], scores[:, found]
         clock.mark("search")
         context, cands = torch.from_numpy(X).to(device), torch.from_numpy(ids).long().to(device)
         base = torch.from_numpy(np.ascontiguousarray(scores, dtype=np.float32)).to(device)

@@ -275,3 +275,22 @@ def test_a_16_bit_bundle_keeps_its_vectors_at_16_bits_and_its_shards_answer_as_o
     shared = [len(set(single.recommend_ids(s, name, 0.0)[0][:10]) & set(full.recommend_ids(s, name, 0.0)[0][:10]))
               for s in requests]
     assert np.mean(shared) >= 9
+
+
+def test_empty_search_slots_are_left_out(tmp_path):
+    # one cluster of two searched: about 20 of the 40 songs found, fewer than the shortlist's 30 (+ input songs)
+    path, *_ = write_tiny_bundle(tmp_path, settings={"ivf_nprobe": 1, "shortlist": 30})
+    single = Recommender(path, "cpu")
+    with shard_servers(slices(path, 3)) as addresses:
+        rec = ShardedRecommender(path, addresses, "cpu", startup_wait=60)
+        try:
+            name = single.encode_name("road trip")
+            for songs in ([7], [3, 17, 9]):
+                expected_ids, expected_scores, _, _ = single.recommend_ids(songs, name)  # was an IndexError
+                ids, scores, _, notes = rec.recommend_ids(songs, name)  # was partial: shard 2 refused song -1
+                assert public(notes) == {"partial": False} and 0 < len(ids) < 30 and (ids >= 0).all()
+                np.testing.assert_array_equal(ids, expected_ids)
+                np.testing.assert_allclose(scores, expected_scores, rtol=1e-5, atol=1e-5)
+        finally:
+            rec.close()
+            single.close()

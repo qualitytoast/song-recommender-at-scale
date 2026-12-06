@@ -308,10 +308,11 @@ class ShardedRecommender(Catalog):
         clock.mark("shards: search")
         # 3. the rows of every candidate, and the counts (input -> candidate) of every pair, each once
         C = cands.shape[1]
-        uniq_c = np.unique(cands)
+        empty = cands < 0  # FAISS's empty slots (-1), last in a row: the searched clusters held fewer than k songs
+        uniq_c = np.unique(cands[~empty])
         real = np.arange(L)[None, None, :] < lengths[:, None, None]  # (B, 1, L)
         pairs = (X_glob[:, None, :] * songs + cands[:, :, None])  # (B, C, L)
-        uniq_keys = np.unique(pairs[np.broadcast_to(real, pairs.shape)])
+        uniq_keys = np.unique(pairs[real & ~empty[:, :, None]])
         parts, calls = self.lookup_calls(uniq_c)
         count_parts = self.by_shard(uniq_keys % songs)  # each pair from its later song's shard
         calls += [(o, self.stubs[o].Counts, shard_pb2.CountsRequest(version=self.version, keys=pack(uniq_keys[at])))
@@ -324,7 +325,7 @@ class ShardedRecommender(Catalog):
         for at, reply in zip(count_parts.values(), replies[len(parts):]):
             if reply is not None:
                 key_counts[at] = unpack(reply.counts)
-        lost = np.isin(cands % n_shards, list(failed))  # candidates that can't be ranked: never chosen
+        lost = np.isin(cands % n_shards, list(failed)) | empty  # candidates that can't be ranked: never chosen
         unranked = lost.all(axis=1)  # requests none of whose candidates' shards answered: nothing to rank
         for r in np.flatnonzero(unranked):
             results[live[r]] = ShardsUnavailable("no shard holding the shortlist's songs answered")
