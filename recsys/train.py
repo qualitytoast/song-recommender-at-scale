@@ -204,6 +204,7 @@ def run_dir_for(config_path, train_seed):
 
 def train(config_path, train_seed):
     cfg = load_config(config_path)
+    t = cfg.train
     run_dir = run_dir_for(config_path, train_seed)
     run_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy(config_path, run_dir / "config.toml")
@@ -213,11 +214,10 @@ def train(config_path, train_seed):
     device = pick_device()
     ds = build_dataset(cfg)
     model = build_model(cfg, ds).to(device)
-    lazy = cfg.train.optimizer == "lazy_adamw"
-    optimizer = make_optimizer(model, cfg.train)
-    stopper = EarlyStopping(cfg.train.min_checks, cfg.train.patience)
+    lazy = t.optimizer == "lazy_adamw"
+    optimizer = make_optimizer(model, t)
+    stopper = EarlyStopping(t.min_checks, t.patience)
 
-    t = cfg.train
     every_position = t.objective == "every_position"
     # Training examples: windows (one target each) or chunks (a target at every position).
     examples = ds.chunks if every_position else ds.windows
@@ -231,7 +231,7 @@ def train(config_path, train_seed):
     n_targets = int(example_targets.sum())
     shuffle_gen = torch.Generator().manual_seed(train_seed)  # batch order
     augment_gen = torch.Generator().manual_seed(train_seed + 1_000_000)  # augmentation draws
-    n, batch_size = len(X_train), cfg.train.batch_size
+    n, batch_size = len(X_train), t.batch_size
     vocab_size, sampled = len(ds.vocab), t.softmax == "sampled"
     if sampled:  # how often each song is a training target, for the logQ correction
         counts = torch.bincount(Y_train[Y_train != -100], minlength=vocab_size).float()
@@ -327,7 +327,7 @@ def train(config_path, train_seed):
         return stop
 
     stop = False
-    for epoch in range(cfg.train.epochs):
+    for epoch in range(t.epochs):
         model.train()  # dropout on
         order_cpu = torch.randperm(n, generator=shuffle_gen)
         order = order_cpu.to(device)
