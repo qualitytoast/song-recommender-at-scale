@@ -408,13 +408,16 @@ def targets_loss(scores, valid, weights):
     (rows, k) the right songs that count, weights (k,). Each right song is scored against the row's n wrong
     songs only, -log(e^s / (e^s + sum over wrong)); a row's loss is the weighted mean over its right songs, the
     batch's the mean over rows. With k = 1 (every row valid) it is the cross-entropy of column 0, computed as such
-    so the old single-song training is reproduced bit for bit."""
+    so the old single-song training is reproduced bit for bit. Pass valid and weights on the CPU: that shortcut is
+    decided there (on the GPU, reading valid.all() would make the CPU wait for it every step), then they move to
+    scores' device."""
     k = valid.shape[1]
     if k == 1 and bool(valid.all()):
         return nn.functional.cross_entropy(scores, torch.zeros(len(scores), dtype=torch.long, device=scores.device))
+    valid = valid.to(scores.device)
     s = scores[:, :k]
     losses = torch.logaddexp(s, torch.logsumexp(scores[:, k:], dim=1, keepdim=True)) - s
-    w = weights.to(scores.dtype)[None, :] * valid
+    w = weights.to(scores.device, scores.dtype)[None, :] * valid
     per_row = (losses * w).sum(dim=1) / w.sum(dim=1).clamp(min=1e-12)
     used = valid.any(dim=1)
     return (per_row * used).sum() / used.sum().clamp(min=1)
@@ -775,11 +778,10 @@ def train_ranker(config_path, seed):
             context_lengths = None if lengths is None else lengths[idx].to(device)
             if rc.predict_steps == 1:
                 scores = ranker(context, N[idx].to(device), cands, base, f, context_lengths)
-                loss = targets_loss(scores, V[idx].to(device), weights.to(device))
+                loss = targets_loss(scores, V[idx], weights)
             else:
                 heads = ranker(context, N[idx].to(device), cands, base, f, context_lengths, steps=True)
-                valid = V[idx].to(device)
-                loss = sum(factor * targets_loss(scores, valid & (w > 0).to(device)[None, :], w.to(device))
+                loss = sum(factor * targets_loss(scores, V[idx] & (w > 0)[None, :], w)
                            for scores, (w, factor) in zip(heads, head_losses))
             optimizer.zero_grad()
             loss.backward()
