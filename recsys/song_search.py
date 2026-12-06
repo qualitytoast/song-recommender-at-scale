@@ -33,6 +33,8 @@ from pathlib import Path
 
 import numpy as np
 
+from recsys.tally import Tally
+
 SETTINGS = {
     "searchableAttributes": ["name", "album"],  # a match in the name (track and artist) before an album-only one
     "displayedAttributes": ["id"],              # a search returns IDs only; the front desk has the rest
@@ -137,12 +139,12 @@ class SongSearch:
         self.url, self.index, self.songs, self.key = url.rstrip("/"), index_name(version), songs, key
         self.timeout, self.cooldown = timeout, cooldown
         self.skip_until = 0.0
-        self.stats = {"answered": 0, "errors": 0, "skipped": 0}
+        self.stats = Tally("answered", "errors", "skipped")
         self.last_error = None
 
     def search(self, query, limit):
         if time.monotonic() < self.skip_until:
-            self.stats["skipped"] += 1
+            self.stats.add("skipped")
             return None
         try:
             answer = call("POST", f"{self.url}/indexes/{self.index}/search",
@@ -152,11 +154,11 @@ class SongSearch:
                 raise ValueError("a negative song ID")
             ids = [j for j in ids if j < self.songs]
         except (OSError, ValueError, KeyError, TypeError) as e:  # urllib's errors and timeouts are OSErrors
-            self.stats["errors"] += 1
+            self.stats.add("errors")
             self.last_error = f"{type(e).__name__}: {e}"
             self.skip_until = time.monotonic() + self.cooldown
             return None
-        self.stats["answered"] += 1
+        self.stats.add("answered")
         return ids
 
     def report(self):

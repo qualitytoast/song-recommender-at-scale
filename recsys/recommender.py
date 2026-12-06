@@ -28,6 +28,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from recsys.tally import Tally
 from recsys.tracing import GC
 from recsys.bundle import name_key
 from recsys.data import encode_names
@@ -230,7 +231,7 @@ class Catalog:
         self.song_search = None  # a recsys.song_search.SongSearch (typo-tolerant), if set: the menu asks it first
         self.profiles = {}  # key -> recsys.taste.Profile: a request naming one is personalized (load_profiles)
         self.batcher = None  # a recsys.batching.Batcher, if requests are answered in batches
-        self.answers = {"total": 0, "partial": 0, "cached": 0}  # counts for /health
+        self.answers = Tally("total", "partial", "cached")  # counts for /health
         self.admission = None  # a recsys.admission.Admission: requests that waited too long are dropped
 
     def load(self, name):
@@ -356,16 +357,16 @@ class Catalog:
                   "ignored": ignored, "version": self.version, "personalized": profile is not None}
         key = (f"rec:{self.version}:{','.join(str(j) for _, j in used)}:{','.join(map(str, name_ids[0]))}"
                f":a{max_per_artist}:m{mix}" + (f":p{profile.cache_id()}" if profile else ""))
-        self.answers["total"] += 1
+        self.answers.add("total")
         traced = lambda calls: {"trace": {"start_s": start_s, "gc_ms": round(GC.ms - gc_ms, 3),
                                           "shard_calls": calls}} if trace else {}
         if self.cache and not fresh and (cached := self.cache.get(key)) is not None:
-            self.answers["cached"] += 1
+            self.answers.add("cached")
             return {"recommendations": cached, **answer, "partial": False, "cached": True,
                     "timings_ms": {"lookup": round(lookup_ms, 3), "total": round((time.perf_counter() - start) * 1000, 3)},
                     **traced([])}
         times, recommendations, notes = self.compute(used, name_ids, arrived, max_per_artist, mix, profile)
-        self.answers["partial"] += notes["partial"]
+        self.answers.add("partial", int(notes["partial"]))
         if self.cache and not fresh and not notes["partial"]:  # a partial answer mustn't outlive the shard's outage
             self.cache.set(key, recommendations)
         times = {"lookup": lookup_ms, **times}
