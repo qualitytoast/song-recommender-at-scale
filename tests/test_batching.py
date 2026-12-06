@@ -70,6 +70,32 @@ def test_requests_arriving_together_are_answered_together(sharded):
         np.testing.assert_array_equal(ids, single.recommend_ids(*request)[0])
 
 
+def failing_round_3(rec, monkeypatch, shards):
+    """Make the given shards fail every call of round 3 (the candidates' rows and counts) on rec, as if they
+    timed out there after answering rounds 1 and 2."""
+    call_all = rec.call_all
+
+    def call(calls, trace=None, stage=None):
+        replies, failed = call_all(calls, trace, stage)
+        if stage == "shards: candidates":
+            replies = [None if shard in shards else r for (shard, *_), r in zip(calls, replies)]
+            failed |= {shard for shard, *_ in calls if shard in shards}
+        return replies, failed
+    monkeypatch.setattr(rec, "call_all", call)
+
+
+def test_a_shard_failing_only_the_candidates_round_leaves_the_full_answer_without_its_songs(sharded, monkeypatch):
+    rec, single, _ = sharded
+    query = Query([3, 17, 9], single.encode_name("road trip"), 0.5)
+    full_ids, full_scores, _, _ = rec.recommend_ids(*query)
+    failing_round_3(rec, monkeypatch, {1})  # shard 1: songs 1, 4, 7, ...
+    ids, scores, _, notes = rec.recommend_ids(*query)
+    assert public(notes) == {"partial": True, "missing_shards": [1]}
+    keep = full_ids % 3 != 1  # the rest keep their full-answer scores: same shortlist places, same best score
+    np.testing.assert_array_equal(ids, full_ids[keep])
+    np.testing.assert_array_equal(scores, full_scores[keep])
+
+
 def test_in_a_batch_a_dead_shard_only_fails_the_requests_it_holds_every_song_of(sharded):
     rec, single, procs = sharded
     procs[1].terminate()  # shard 1: songs 1, 4, 7, ...

@@ -110,7 +110,7 @@ def test_sharded_answers_equal_the_single_process_ones(bundle, n):
                     np.testing.assert_array_equal(ids, expected_ids)
                     np.testing.assert_allclose(scores, expected_scores, rtol=1e-5, atol=1e-5)
             assert set(times) == {"shards: input songs", "retriever", "shards: search", "shards: candidates",
-                                  "ranker inputs", "ranker"}
+                                  "ranker inputs", "ranker", "batch size"}
             request = (["Nightcall - Kavinsky", "nope", "spotify:track:9"], "drive")
             out, expected = rec.recommend(*request), single.recommend(*request)
             assert {**out, "timings_ms": None} == {**expected, "timings_ms": None}
