@@ -1,5 +1,5 @@
 # Ranker scaling ladder, 5k: the baseline ranker for retriever_5k. ranker_200k's settings
-# with exact search (30,587 songs) and checks scaled to its 14,449 part-B windows.
+# with exact search (30,587 songs) and checks scaled to its 14,449 ranker windows.
 
 [ranker]
 retriever = "configs/retriever_5k.toml"  # seed s uses runs/retriever_ranker_runs/5k/retriever_5k/seed<s>/best.pt
@@ -15,8 +15,8 @@ lr = 1e-4                  # fine-tuning from the retriever's weights: 10x below
 new_lr = 1e-4              # the ranker's new weights (candidate marker, position, correction): as lr
 weight_decay = 0.05
 batch_size = 64            # windows per step
-epochs = 20                # maximum passes over the 14,449 part-B windows
-eval_every_examples = 2889  # ~1/5 epoch of part-B windows
+epochs = 20                # maximum passes over the 14,449 ranker windows
+eval_every_examples = 2889  # ~1/5 epoch of ranker windows
 min_checks = 5
 patience = 5
 val_windows = 6109        # every validation window (6,109 at 5k)

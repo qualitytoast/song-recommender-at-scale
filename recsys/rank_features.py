@@ -5,19 +5,19 @@ output for the candidate (recsys/ranker.py). Computed in torch on the device, a 
 Groups (RankerConfig.features), their columns in this order:
   retriever_score  score_gap: the candidate's retriever score minus the best score in its
                    shortlist; log_rank: log of its place in the shortlist (K + 1 if not in it)
-  popularity       log_popularity: log(1 + times the song is a next song in part-A playlists)
+  popularity       log_popularity: log(1 + times the song is a next song in the retriever's playlists)
   overlap          against the 10 context songs: same_artist and same_album (share of context
                    songs with the candidate's artist / album), genre_match (for each of the
                    candidate's genres, the share of context songs that have it, averaged),
                    last_same_artist (1 if the last context song has the candidate's artist)
-  cooccurrence     from part-A playlists, how often the candidate came 1 to PAIR_WINDOW songs
+  cooccurrence     from the retriever's playlists, how often the candidate came 1 to PAIR_WINDOW songs
                    after a song: log_after_last (after the last context song), log_after_context
                    (after the 10 context songs, summed), context_with_pair (share of context
                    songs it ever came after)
   history          overlap and cooccurrence over the playlist so far (its last HISTORY songs,
                    the 10 context songs included) instead of the 10 context songs, plus
                    log_hist_len: log(1 + how many songs that is)
-  neighbours       of the NEIGHBOURS part-A playlists most like this one (neighbour_lists),
+  neighbours       of the NEIGHBOURS of the retriever's playlists most like this one (neighbour_lists),
                    the share that contain the candidate: nbr_share_50 (all of them) and
                    nbr_share_10 (the 10 most alike)
   song_length      length_gap: how far the candidate's length is from the context songs'
@@ -25,8 +25,8 @@ Groups (RankerConfig.features), their columns in this order:
   playlist_length  log_playlist_len: log(1 + songs in the playlist so far). The same for every
                    candidate of a window, so only a correction that combines inputs can use it
 
-Counts and neighbours come from part-A playlists only (the retriever's training playlists).
-The ranker trains on part B; counting part B would put the very transitions it is asked to
+Counts and neighbours come from the retriever's playlists only (its training playlists). The
+ranker trains on its own playlists; counting those would put the very transitions it is asked to
 predict into its inputs.
 """
 import numpy as np
@@ -45,7 +45,7 @@ GROUPS = {
     "playlist_length": ["log_playlist_len"],
 }
 HISTORY = 100     # history inputs look at up to this many of the playlist's most recent songs
-NEIGHBOURS = 50   # neighbour inputs look at this many of the most alike part-A playlists
+NEIGHBOURS = 50   # neighbour inputs look at this many of the retriever's playlists, the most alike
 
 
 def playlist_vectors(songs, offsets, vectors):
@@ -117,7 +117,7 @@ class CandidateFeatures:
             self.log_length = torch.log(torch.as_tensor(durations_ms, dtype=torch.float32).clamp(min=1000)).to(device)
         if "neighbours" in self.groups:
             self.members = torch.as_tensor(members, dtype=torch.int64).to(device)
-        self.playlists = None  # part-A playlist vectors, set by the ranker when it first finds neighbours
+        self.playlists = None  # the retriever's playlists' vectors, set by the ranker when it first finds neighbours
 
     @classmethod
     def from_retriever(cls, groups, retriever, popularity, pairs, device, durations_ms=None, members=None):
@@ -192,7 +192,7 @@ class CandidateFeatures:
 
     def after_counts(self, songs, cands):
         """(b, C, M): how often each candidate came 1 to pair_table.PAIR_WINDOW songs after each of songs
-        (b, M) in part-A playlists; 0 for -1 (no song)."""
+        (b, M) in the retriever's playlists; 0 for -1 (no song)."""
         if len(self.keys) == 0:
             return torch.zeros(*cands.shape, songs.shape[1], device=cands.device)
         query = (songs[:, None, :] * self.vocab_size + cands[:, :, None]).contiguous()

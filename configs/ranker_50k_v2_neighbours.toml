@@ -1,5 +1,5 @@
 # Ranker series 2 at 50k, step: playlist neighbours, on retriever_50k. Builds on ranker_50k_v2_noinput (0.1462).
-# Change: extra inputs nbr_share_50 / nbr_share_10: of the 50 part-A playlists most like this one (by the retriever's
+# Change: extra inputs nbr_share_50 / nbr_share_10: of the 50 of the retriever's playlists most like this one (by the retriever's
 # score for their average song), the share that contain the candidate, and the share of the 10 most alike.
 
 [ranker]
@@ -16,7 +16,7 @@ lr = 1e-4                  # fine-tuning from the retriever's weights: 10x below
 new_lr = 1e-4              # the ranker's new weights (candidate marker, position, correction): as lr
 weight_decay = 0.05
 batch_size = 64            # windows per step
-epochs = 20                # maximum passes over the 117,999 part-B windows with the true song in the top 100
+epochs = 20                # maximum passes over the 117,999 ranker windows with the true song in the top 100
 eval_every_examples = 24200  # as in step 2 (~1/5 epoch of the windows trained on)
 min_checks = 5
 patience = 5

@@ -1,5 +1,5 @@
 # Ranker improvement series at 50k, step 5d, on retriever_50k. Builds on step 5c (ranker_50k_overlap, kept: 0.1276).
-# Change: extra inputs from part-A playlists: how often the candidate came 1-5 songs after the last context song,
+# Change: extra inputs from the retriever's playlists: how often the candidate came 1-5 songs after the last context song,
 # after the 10 context songs summed, and the share of context songs it ever came after (log_after_last, ...).
 
 [ranker]
@@ -16,7 +16,7 @@ lr = 1e-4                  # fine-tuning from the retriever's weights: 10x below
 new_lr = 1e-4              # the ranker's new weights (candidate marker, position, correction): as lr
 weight_decay = 0.05
 batch_size = 64            # windows per step
-epochs = 20                # maximum passes over the 117,999 part-B windows with the true song in the top 100
+epochs = 20                # maximum passes over the 117,999 ranker windows with the true song in the top 100
 eval_every_examples = 24200  # as in step 2 (~1/5 epoch of the windows trained on)
 min_checks = 5
 patience = 5

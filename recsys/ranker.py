@@ -478,7 +478,7 @@ def shortlist_ranks(short_ids, cands):
 
 def make_featurizer(rc, ds, retriever, device):
     """The extra-input computer for rc.features (recsys/rank_features.py), or None. Popularity
-    and pair counts come from the retriever's part-A playlists only."""
+    and pair counts come from the retriever's playlists only."""
     if not rc.features:
         return None
     popularity = np.bincount(ds.chunks.targets[ds.chunks.targets != -100], minlength=len(ds.vocab))
@@ -492,11 +492,11 @@ def make_featurizer(rc, ds, retriever, device):
 
 
 def window_neighbours(featurizer, ds, retriever, XI, N, LI, device):
-    """(windows, NEIGHBOURS) part-A playlists most like each window (rank_features.neighbour_lists),
+    """(windows, NEIGHBOURS): the retriever's playlists most like each window (rank_features.neighbour_lists),
     from the retriever's inputs XI (lengths LI); None unless the featurizer uses "neighbours"."""
     if featurizer is None or "neighbours" not in featurizer.groups:
         return None
-    if featurizer.playlists is None:  # each part-A playlist's average song vector, made once
+    if featurizer.playlists is None:  # the average song vector of each of the retriever's playlists, made once
         featurizer.playlists = playlist_vectors(ds.fit_songs, ds.fit_offsets, song_vectors(retriever))
     return neighbour_lists(query_vectors(retriever, XI, N, device, lengths=LI), featurizer.playlists, device)
 
@@ -504,8 +504,8 @@ def window_neighbours(featurizer, ds, retriever, XI, N, LI, device):
 def feature_fn(featurizer, short_ids, short_scores, histories, rows, device, neighbours=None, lengths=None):
     """None without a featurizer. Otherwise a function (i, context, cands, base) -> the extra
     inputs for windows i (numpy indices) of a set whose shortlists are short_ids / short_scores
-    (numpy, best first), whose playlists so far are entries rows of histories, and whose most
-    alike part-A playlists are neighbours (window_neighbours, aligned with i). lengths (aligned
+    (numpy, best first), whose playlists so far are entries rows of histories, and for which the
+    retriever's playlists most like them are neighbours (window_neighbours, aligned with i). lengths (aligned
     with i): real songs per context row when padded (any-length cases); the padding counts as
     no song."""
     if featurizer is None:
