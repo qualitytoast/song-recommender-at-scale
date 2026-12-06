@@ -350,6 +350,11 @@ def cached_shortlists(rc, retriever_path, retriever, vectors, device, sets, cach
     return out, len(sets) - len(missing)
 
 
+def cache_note(from_cache, sets):
+    """How many of a run's shortlist sets came from the cache (cached_shortlists), for its printout."""
+    return f", {from_cache} of {sets} sets cached" if from_cache else ""
+
+
 def drop_input_songs(ids, scores, inputs, lengths, k):
     """The best k of each row's songs ids (n, m) with scores, best first, leaving out songs in
     the row's input (inputs (n, I), its first lengths[r] real, or all of them without lengths)."""
@@ -668,7 +673,7 @@ def train_ranker(config_path, seed):
     val_cases = ScoredCases(ds, val, rc.target_songs, rc.target_decay, device, columns=10)
     T_val = val_cases.T[:, :rc.target_songs]  # the right songs of its training loss
     print(f"{run_dir} | {len(ds.rank):,} ranker windows ({len(rows):,} trained on), {len(val):,} val windows | "
-          f"shortlists ({rc.search_name()}{', cached' if from_cache == 2 else ''}) in "
+          f"shortlists ({rc.search_name()}{cache_note(from_cache, 2)}) in "
           f"{time.perf_counter() - start:.0f}s | train recall@{rc.shortlist} {in_list.mean():.1%}", flush=True)
 
     featurizer, ranker = new_ranker(rc, ds, retriever, device)
@@ -904,7 +909,7 @@ def evaluate_ranker(config_path, seed, all_held_out=False, windows=None):
                     "search_seconds": round(search_seconds, 1), "rerank_seconds": round(rerank_seconds, 1),
                     "total_seconds": round(time.perf_counter() - start, 1)})
     print(f"\n{run_dir}/best.pt (check {checkpoint['check']}) | held-out {len(ds.test):,} windows | "
-          f"shortlists ({rc.search_name()}{', cached' if from_cache else ''}) {search_seconds:.0f}s | "
+          f"shortlists ({rc.search_name()}{cache_note(from_cache, 2)}) {search_seconds:.0f}s | "
           f"reranking {rerank_seconds:.0f}s")
     print(f"{'':34}{'NDCG@10':>10}{'hits@1':>9}{'hits@5':>9}{'hits@10':>9}{f'top {rc.shortlist}':>10}")
     for name, r in results.items():
