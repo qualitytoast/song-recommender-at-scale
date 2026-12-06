@@ -96,6 +96,15 @@ def test_a_shard_failing_only_the_candidates_round_leaves_the_full_answer_withou
     np.testing.assert_array_equal(scores, full_scores[keep])
 
 
+def test_every_shard_failing_the_candidates_round_is_shards_unavailable(sharded, monkeypatch):
+    rec, single, _ = sharded
+    failing_round_3(rec, monkeypatch, {0, 1, 2})
+    queries = [Query([3, 17, 9], single.encode_name("")), Query([7], single.encode_name("gym"))]
+    assert all(isinstance(r, ShardsUnavailable) for r in rec.recommend_batch(queries))  # was a KeyError: HTTP 500
+    with pytest.raises(ShardsUnavailable):
+        rec.recommend_ids(*queries[0])
+
+
 def test_in_a_batch_a_dead_shard_only_fails_the_requests_it_holds_every_song_of(sharded):
     rec, single, procs = sharded
     procs[1].terminate()  # shard 1: songs 1, 4, 7, ...

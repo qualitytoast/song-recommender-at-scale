@@ -323,6 +323,11 @@ class ShardedRecommender(Catalog):
             if reply is not None:
                 key_counts[at] = unpack(reply.counts)
         lost = np.isin(cands % n_shards, list(failed))  # candidates that can't be ranked: never chosen
+        unranked = lost.all(axis=1)  # requests none of whose candidates' shards answered: nothing to rank
+        for r in np.flatnonzero(unranked):
+            results[live[r]] = ShardsUnavailable("no shard holding the shortlist's songs answered")
+        if unranked.all():  # (and with no candidate's rows at all, there are no tables to build)
+            return results
         clock.mark("shards: candidates")
         # the ranker's extra inputs on a table of the batch's songs
         table = np.union1d(uniq_in, uniq_c)
@@ -356,6 +361,8 @@ class ShardedRecommender(Catalog):
             notes["missing_shards"] = sorted(int(i) for i in missing)
         times = {**clock.times, "batch size": B}
         for r, i in enumerate(live):
+            if unranked[r]:
+                continue
             best = np.argsort(-rerank[r], kind="stable")
             best = best[np.isfinite(rerank[r, best])]
             results[i] = (cands[r, best], rerank[r, best], times, notes)
