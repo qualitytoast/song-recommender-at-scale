@@ -1,4 +1,4 @@
-# Phase 3, scaling stage 2: the 200,000-playlist part-A retriever (two-stage pipeline).
+# Phase 3, scaling stage 2: the 200,000-playlist retriever, the ranker's playlists kept out (two-stage pipeline).
 # p3_50k_lazy_b128_lr2 settings at 200,000 playlists, with 20% of training playlists kept for the ranker.
 
 data_seed = 42           # playlist split, same as every Phase 1 run
@@ -37,7 +37,7 @@ lr = 2e-3             # x2 for 128-chunk batches (p3_50k_lazy_b128_lr2)
 weight_decay = 0.05    # lr * wd = 5e-5 shrink per step
 batch_size = 128       # chunks per step (p3_50k_lazy_b128_lr2)
 epochs = 100           # a cap; early stopping ends the run
-eval_every_targets = 1947204  # a quarter of an epoch (7,788,816 part-A targets)
+eval_every_targets = 1947204  # a quarter of an epoch (7,788,816 training targets)
 min_checks = 10          # = 2.5 epochs at a quarter epoch per check
 patience = 5             # was 10 epochs; now counts validation checks
 augment_mask = 0.0      # training-window augmentation off

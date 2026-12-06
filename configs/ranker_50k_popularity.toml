@@ -1,6 +1,6 @@
 # Ranker improvement series at 50k, step 5b, on retriever_50k. Builds on step 2 (ranker_50k_top100, kept: 0.1222);
 # steps 3, 4 and 5a weren't kept. Change: extra input log_popularity (log of 1 + how often the candidate is a next
-# song in part-A playlists), read by the correction layer.
+# song in the retriever's playlists), read by the correction layer.
 
 [ranker]
 retriever = "configs/retriever_50k.toml"  # seed s uses runs/retriever_ranker_runs/50k/retriever_50k/seed<s>/best.pt
@@ -16,7 +16,7 @@ lr = 1e-4                  # fine-tuning from the retriever's weights: 10x below
 new_lr = 1e-4              # the ranker's new weights (candidate marker, position, correction): as lr
 weight_decay = 0.05
 batch_size = 64            # windows per step
-epochs = 20                # maximum passes over the 117,999 part-B windows with the true song in the top 100
+epochs = 20                # maximum passes over the 117,999 ranker windows with the true song in the top 100
 eval_every_examples = 24200  # as in step 2 (~1/5 epoch of the windows trained on)
 min_checks = 5
 patience = 5

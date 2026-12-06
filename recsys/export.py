@@ -42,7 +42,8 @@ import torch
 from recsys.bundle import file_fingerprint, name_index, write_manifest
 from recsys.data import concat_playlists
 from recsys.mpd_store import load_store
-from recsys.rank_features import GROUPS, pair_counts
+from recsys.pair_table import pair_counts
+from recsys.rank_features import GROUPS
 from recsys.ranker import CandidateRanker, check_vocab, load_ranker_config, load_retriever
 from recsys.recommender import MAX_PER_ARTIST, MIX, SERVED_GROUPS, shared_state
 from recsys.search import SearchWorker, song_vectors

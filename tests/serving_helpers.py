@@ -11,7 +11,7 @@ import torch
 
 from recsys.export import write_bundle
 from recsys.model import SongRecommender
-from recsys.rank_features import pair_counts
+from recsys.pair_table import pair_counts
 from recsys.ranker import CandidateRanker
 
 ROOT = Path(__file__).resolve().parents[1]

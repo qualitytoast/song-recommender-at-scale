@@ -39,7 +39,7 @@ lr = 2.8e-3           # was 2e-3: x sqrt(2) for 256-chunk batches
 weight_decay = 0.05    # lr * wd = 5e-5 shrink per step
 batch_size = 256       # was 128: half the steps per epoch
 epochs = 100           # a cap; early stopping ends the run
-eval_every_targets = 9865956  # a quarter of an epoch (39,463,824 part-A targets)
+eval_every_targets = 9865956  # a quarter of an epoch (39,463,824 training targets)
 min_checks = 10          # = 2.5 epochs at a quarter epoch per check
 patience = 5             # was 10 epochs; now counts validation checks
 augment_mask = 0.0      # training-window augmentation off

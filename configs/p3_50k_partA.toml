@@ -1,5 +1,5 @@
-# Phase 3, step 5: the p3_50k retriever trained on part A only (80% of training playlists).
-# Only ranker_split differs from p3_50k.toml: part B (the last 20%) is kept for training the ranker.
+# Phase 3, step 5: the p3_50k retriever trained on the retriever's playlists only (80% of training playlists).
+# Only ranker_split differs from p3_50k.toml: the ranker's playlists (the last 20%) are kept for training the ranker.
 
 data_seed = 42           # playlist split, same as every Phase 1 run
 train_seeds = [1, 2]     # 2 seeds at this scale (was 3)

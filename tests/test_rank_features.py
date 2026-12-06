@@ -8,8 +8,8 @@ from recsys.data import Cases
 from recsys.model import SongRecommender
 from types import SimpleNamespace
 
-from recsys.rank_features import (GROUPS, CandidateFeatures, history_matrix, membership_keys, pair_counts,
-                                  playlist_vectors)
+from recsys.pair_table import pair_counts
+from recsys.rank_features import GROUPS, CandidateFeatures, history_matrix, membership_keys, playlist_vectors
 from recsys.ranker import (CandidateRanker, RankerConfig, drop_input_songs, freeze_tables, ranker_validation,
                            shortlist_ranks)
 
@@ -44,7 +44,7 @@ def test_every_feature_group_by_hand():
     popularity = np.array([10, 4, 3, 7, 0, 1])
     pairs = pair_counts(np.array([2, 3, 1, 3, 4]), np.array([0, 2, 5]), vocab_size=6)  # [2, 3] and [1, 3, 4]
     durations = np.array([180_000, 240_000, 200_000, 300_000, 0, 210_000])  # song 4's length unknown (0)
-    # 12 part-A playlists: song 3 in playlists 0 and 11, song 1 in 1-3, song 5 in 4-10.
+    # 12 of the retriever's playlists: song 3 in playlists 0 and 11, song 1 in 1-3, song 5 in 4-10.
     members = membership_keys(np.array([3, 1, 1, 1, 5, 5, 5, 5, 5, 5, 5, 3]), np.arange(13), vocab_size=6)
     f = CandidateFeatures.from_retriever(list(GROUPS), retriever(), popularity, pairs, torch.device("cpu"), durations, members)
     context, cands = torch.tensor([[0, 1, 2]]), torch.tensor([[3, 1, 4]])

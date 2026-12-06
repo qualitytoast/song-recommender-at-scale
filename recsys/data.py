@@ -240,7 +240,8 @@ class Dataset:
     artist_uris: list     # artist_uris[a] is the Spotify URI of artist ID a
     artist_names: list    # artist_names[a] is its name, for display
     name_words: list      # name_words[i] is the word with ID i + 1 (0 is padding)
-    # The retriever's training playlists (the ranker's "part-A playlists", as opposed to its own part-B ones):
+    # The retriever's playlists (the training playlists it trains on; the ranker's playlists are kept out,
+    # data.split_off_ranker), which the code calls "fit" (fit_songs, fit_idx):
     windows: Examples     # windows of context_length songs and the song after each (the last-position
                           # objective); inputs and names None with the every-position objective, which trains on
                           # chunks instead (see last_position_inputs_needed); targets kept for the most-popular

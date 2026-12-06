@@ -131,7 +131,7 @@ SHARED = ("blocks.", "position_embedding.", "name_words.", "candidate_marker", "
 # A serving model's own per-song tables: its song table holds the precomputed input vectors and its
 # output table is a stand-in (search vectors do the scoring).
 SERVING_PER_SONG = ("song_embedding.", "output.")
-# Extra-input groups a request can supply (the others need playlist history or part-A playlists).
+# Extra-input groups a request can supply (the others need playlist history or the retriever's playlists).
 SERVED_GROUPS = ("retriever_score", "overlap", "cooccurrence")
 
 
