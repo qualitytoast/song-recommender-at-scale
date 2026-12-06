@@ -85,7 +85,7 @@ from recsys.rank_features import (GROUPS, CandidateFeatures, history_matrix, mem
                                   pair_counts, playlist_vectors)
 from recsys.search import ExactSearch, SearchWorker, query_vectors, song_vectors
 from recsys.metrics import target_weights
-from recsys.train import EarlyStopping, ScoredCases, git_state, pick_device, run_dir_for
+from recsys.train import EarlyStopping, EvalSchedule, ScoredCases, git_state, pick_device, run_dir_for
 
 MISSED = 10**9  # rank given to a true song that isn't in the shortlist: never in any top k
 
@@ -718,7 +718,7 @@ def train_ranker(config_path, seed):
         print("extra inputs (mean / std): " + ", ".join(
             f"{n} {m:.3g}/{s:.3g}" for n, m, s in zip(featurizer.names, ranker.feature_mean.tolist(),
                                                     ranker.feature_std.tolist())), flush=True)
-    log, best_check, seen, next_check = [], None, 0, rc.eval_every_examples
+    log, best_check, schedule = [], None, EvalSchedule(rc.eval_every_examples)  # a check every that many windows
     loss_sum, steps, interval_start = torch.zeros((), device=device), 0, time.perf_counter()
 
     def validate():
@@ -743,7 +743,7 @@ def train_ranker(config_path, seed):
             best_check = check
             torch.save({"model": ranker.state_dict(), "vocab": ds.vocab, "config": asdict(rc), "check": check,
                         "val_ndcg": ndcg}, run_dir / "best.pt")
-        log.append({"check": check, "examples": seen, "train_loss": train_loss, "val_loss": val_loss,
+        log.append({"check": check, "examples": schedule.seen, "train_loss": train_loss, "val_loss": val_loss,
                     "val_ndcg": ndcg, "val_next_ndcg@10": result["ndcg@10"],
                     "val_hits10": result["hits@10"], "val_hits1": result["hits@1"],
                     **{f"val_{k}": v for k, v in playlist.items() if k not in ("ndcg@10", "next_ndcg@10")},
@@ -751,7 +751,7 @@ def train_ranker(config_path, seed):
         note = "  *best" if improved else (
             f"  no improvement {stopper.bad_checks}/{stopper.patience}" if check >= stopper.min_checks else "")
         trained_for = f" (next {rc.target_songs}: {ndcg:.4f})" if rc.target_songs > 1 else ""
-        print(f"check {check:3d} | {seen:,} windows | train loss {train_loss:.4f} | val loss {val_loss:.4f} | "
+        print(f"check {check:3d} | {schedule.seen:,} windows | train loss {train_loss:.4f} | val loss {val_loss:.4f} | "
               f"val NDCG@10 {result['ndcg@10']:.4f}{trained_for} Hits@10 {result['hits@10']:.3f} "
               f"Hits@1 {result['hits@1']:.3f} | later {playlist['later@10']:.3f} | "
               f"train {train_seconds:.0f}s + val {val_seconds:.0f}s{note}", flush=True)
@@ -793,16 +793,14 @@ def train_ranker(config_path, seed):
                 optimizer.step()
             loss_sum += loss.detach()
             steps += 1
-            seen += len(idx)
-            if seen >= next_check:
-                next_check = (seen // rc.eval_every_examples + 1) * rc.eval_every_examples
+            if schedule.add(len(idx)):
                 stop = validate()
                 if stop:
                     break
         if stop:
             print(f"early stop at check {len(log) - 1}")
             break
-    if not stop and log[-1]["examples"] < seen:
+    if not stop and log[-1]["examples"] < schedule.seen:
         validate()  # training ended between checks: validate what it learned since the last one
 
     with open(run_dir / "log.csv", "w", newline="") as f:
