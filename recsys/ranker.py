@@ -549,7 +549,7 @@ def ranker_validation(rc, ds):
     (val_set "retriever", ds.val) or of the cases outside it (val_set "separate", ds.rval)."""
     if rc.val_set == "retriever":
         cases = ds.val
-    elif ds.rval is None or len(ds.rval) == 0:
+    elif len(ds.rval) == 0:
         raise ValueError("val_set = \"separate\" needs validation windows outside the retriever's sample "
                          "(val_max_windows below the number of validation windows)")
     else:
