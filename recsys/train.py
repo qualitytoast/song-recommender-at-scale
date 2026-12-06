@@ -149,11 +149,13 @@ class ScoredCases:
 
     def scores(self, model, sample=CHECK_SAMPLE):
         """A validation check: the loss and NDCG@10s over every case, later@10 and artist variety over the first
-        `sample` cases."""
-        ranks, losses, _ = self.rank(model, k=0)
-        rows = np.arange(min(sample, len(self.T)))
-        top = self.rank(model, rows)[2]
-        return {"loss": float(losses.mean()), **self.summary(ranks), **self.top_summary(top, rows)}
+        `sample` cases. Each case is scored once: the first `sample` with their top 10, the rest without."""
+        first, rest = np.arange(min(sample, len(self.T))), np.arange(min(sample, len(self.T)), len(self.T))
+        ranks, losses, top = self.rank(model, first)
+        if len(rest):
+            rest_ranks, rest_losses, _ = self.rank(model, rest, k=0)
+            ranks, losses = np.concatenate([ranks, rest_ranks]), np.concatenate([losses, rest_losses])
+        return {"loss": float(losses.mean()), **self.summary(ranks), **self.top_summary(top, first)}
 
     def summary(self, ranks, top=None):
         """The NDCG@10s from target ranks (cases, columns) (0: no target; a missed shortlist's MISSED counts as not
