@@ -56,7 +56,7 @@ from pydantic import BaseModel, Field
 
 from recsys import switch
 from recsys.admission import Admission, Overloaded
-from recsys.recommender import TOP, NoKnownSongs, Recommender, version_of
+from recsys.recommender import TOP, NoKnownSongs, Recommender, ShardsUnavailable, version_of
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 
@@ -236,9 +236,7 @@ def create_app(bundle, device="cpu", shards=None, deadline=2.0, redis_url=None, 
             raise HTTPException(400, {"error": str(e), "ignored": e.ignored})
         except Overloaded as e:
             raise busy(str(e))
-        except RuntimeError as e:  # frontdesk.ShardsUnavailable: too few shards answered
-            if type(e).__name__ != "ShardsUnavailable":
-                raise
+        except ShardsUnavailable as e:  # too few shards answered
             raise HTTPException(503, {"error": str(e)})
         finally:
             admission.leave()

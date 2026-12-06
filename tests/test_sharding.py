@@ -9,10 +9,10 @@ import grpc
 import numpy as np
 import pytest
 
-from recsys.frontdesk import ShardMismatch, ShardedRecommender, ShardsUnavailable, merge_top
+from recsys.frontdesk import ShardMismatch, ShardedRecommender, merge_top
 from recsys.pair_table import AB, PairTable, grow, read_pairs, save_pairs, with_pairs
 from recsys.proto import shard_pb2, shard_pb2_grpc
-from recsys.recommender import Recommender
+from recsys.recommender import Recommender, ShardsUnavailable
 from recsys.wire import pack, unpack
 from serving_helpers import ROOT, public, shard_servers, slices, write_tiny_bundle
 

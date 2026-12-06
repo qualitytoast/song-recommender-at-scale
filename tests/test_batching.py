@@ -5,8 +5,8 @@ import pytest
 
 from recsys.admission import Overloaded
 from recsys.batching import Batcher
-from recsys.frontdesk import ShardedRecommender, ShardsUnavailable
-from recsys.recommender import Query, Recommender
+from recsys.frontdesk import ShardedRecommender
+from recsys.recommender import Query, Recommender, ShardsUnavailable
 from serving_helpers import public, shard_servers, slices, write_tiny_bundle
 
 REQUESTS = [([7], "road trip"), ([7, 21], "gym"), ([3, 17, 9], ""), ([1, 2, 3, 4, 5], "chill mix"), ([5, 5, 8], "trip"),

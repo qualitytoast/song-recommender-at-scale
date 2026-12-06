@@ -40,7 +40,8 @@ from torch import nn
 from recsys.proto import shard_pb2, shard_pb2_grpc
 from recsys.rank_features import CandidateFeatures
 from recsys.ranker import drop_input_songs
-from recsys.recommender import MIX, Catalog, Query, Stopwatch, load_shared, serving_ranker, serving_retriever
+from recsys.recommender import (MIX, Catalog, Query, ShardsUnavailable, Stopwatch, load_shared, serving_ranker,
+                                serving_retriever)
 from recsys.search import mixed_query_vectors
 from recsys.taste import blend
 from recsys.wire import pack, unpack
@@ -60,10 +61,6 @@ SERVICE_CONFIG = json.dumps({
 
 class ShardMismatch(RuntimeError):
     """The shards don't serve this bundle as shards 0..N-1 of N."""
-
-
-class ShardsUnavailable(RuntimeError):
-    """Too many shards failed to answer a request at all."""
 
 
 def shard_target(spec):

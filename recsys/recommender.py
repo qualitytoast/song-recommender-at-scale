@@ -102,6 +102,10 @@ class NoKnownSongs(ValueError):
         self.ignored = ignored
 
 
+class ShardsUnavailable(RuntimeError):
+    """Too many shards failed to answer a request at all (recsys.frontdesk): HTTP 503, try again shortly."""
+
+
 def serving_retriever(settings, song_inputs):
     """A retriever whose input side is one precomputed vector per song (song_inputs (songs, d)): a
     featureless SongRecommender whose song table holds those vectors, with no output table (search
