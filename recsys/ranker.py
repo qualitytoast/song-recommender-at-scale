@@ -322,8 +322,9 @@ def shortlist_key(rc, retriever_print, X, N, Y, lengths):
 def cached_shortlists(rc, retriever_path, retriever, vectors, device, sets, cache_dir=SHORTLIST_CACHE):
     """build_shortlists for each window set (X, N, Y, lengths) in sets, as a list of (ids, scores,
     true), loaded from cache_dir when an identical set was built before (shortlist_key). The
-    search (song_search, which builds the FAISS index) runs only if some set isn't cached.
-    Returns (shortlists, how many were loaded from the cache)."""
+    search (song_search, which builds the FAISS index) runs only if some set isn't cached. Each file is
+    written under a temporary name and renamed into place, so a run stopped mid-write never leaves a
+    broken file under a real key. Returns (shortlists, how many were loaded from the cache)."""
     retriever_print = file_fingerprint(retriever_path)
     paths = [cache_dir / f"{shortlist_key(rc, retriever_print, *s)}.npz" for s in sets]
     out = [None] * len(sets)
@@ -339,7 +340,12 @@ def cached_shortlists(rc, retriever_path, retriever, vectors, device, sets, cach
                 X, N, Y, lengths = sets[i]
                 out[i] = build_shortlists(retriever, X, N, Y, device, rc.shortlist, search, vectors, lengths=lengths,
                                           exclude_input=rc.exclude_input)
-                np.savez(paths[i], ids=out[i][0], scores=out[i][1], true=out[i][2])
+                partial = paths[i].with_suffix(".partial.npz")
+                try:
+                    np.savez(partial, ids=out[i][0], scores=out[i][1], true=out[i][2])
+                    partial.replace(paths[i])  # a rename: the file appears whole or not at all
+                finally:
+                    partial.unlink(missing_ok=True)
     return out, len(sets) - len(missing)
 
 

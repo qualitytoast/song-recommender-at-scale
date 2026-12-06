@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -238,6 +239,24 @@ def test_shortlists_are_cached_and_reused_without_searching(tmp_path, monkeypatc
     for b, l in zip(built, loaded):
         for x, y in zip(b, l):
             np.testing.assert_array_equal(x, y)
+
+
+def test_a_write_stopped_midway_leaves_no_cache_file(tmp_path, monkeypatch):
+    from recsys.ranker import cached_shortlists
+    model, X, N, Y = big_retriever()
+    checkpoint = tmp_path / "best.pt"
+    checkpoint.write_bytes(b"retriever weights")
+    rc = SimpleNamespace(search="exact", ivf_nlist=0, ivf_nprobe=0, shortlist=20, exclude_input=False,
+                         search_name=lambda: "exact")
+
+    def stopped_savez(path, **arrays):  # writes part of a file, then the run is stopped
+        Path(path).write_bytes(b"PK half a file")
+        raise KeyboardInterrupt
+    monkeypatch.setattr(np, "savez", stopped_savez)
+    with pytest.raises(KeyboardInterrupt):
+        cached_shortlists(rc, checkpoint, model, song_vectors(model), torch.device("cpu"), [(X, N, Y, None)],
+                          tmp_path / "cache")
+    assert list((tmp_path / "cache").iterdir()) == []  # nothing a later run would take for a cached set
 
 
 def test_shortlist_cache_key_changes_with_anything_that_decides_the_shortlists():
