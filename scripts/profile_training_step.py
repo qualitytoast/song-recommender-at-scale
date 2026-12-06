@@ -77,7 +77,7 @@ def main():
                 p.requires_grad_(False)
     optimizer = LazyAdamW(model, t.lr, t.weight_decay) if lazy else make_optimizer(model.parameters(), t)
     song_features = {name: ds.song_features[name][0] for name in model.feature_names}
-    X, Y, N = (torch.from_numpy(a).to(device) for a in (ds.Xc_train, ds.Yc_train, ds.Nc_train))
+    X, Y, N = (torch.from_numpy(a).to(device) for a in (ds.chunks.inputs, ds.chunks.targets, ds.chunks.names))
     V, B = len(ds.vocab), args.batch_size or t.batch_size
     n_random = args.negatives or t.sampled_negatives
     dtype = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(args.autocast)
@@ -136,8 +136,8 @@ def main():
         mark("backward")
         if lazy:
             idx_cpu = order_cpu[start_row:start_row + B].numpy()
-            Y_cpu = ds.Yc_train[idx_cpu]
-            optimizer.step(chunk_rows(ds.Xc_train[idx_cpu], Y_cpu, Y_cpu, random_songs.numpy(), ds.Nc_train[idx_cpu],
+            Y_cpu = ds.chunks.targets[idx_cpu]
+            optimizer.step(chunk_rows(ds.chunks.inputs[idx_cpu], Y_cpu, Y_cpu, random_songs.numpy(), ds.chunks.names[idx_cpu],
                                       song_features, ds.song_genres if model.input_genres is not None else None,
                                       device))
         else:

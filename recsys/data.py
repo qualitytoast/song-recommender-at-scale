@@ -218,6 +218,21 @@ class Cases:
 
 
 @dataclass
+class Examples:
+    """The retriever's training examples of one kind (Dataset.windows or Dataset.chunks). Row i of every array is
+    example i."""
+    inputs: np.ndarray     # (n, length) song IDs (chunks: padded with 0 after the real songs)
+    targets: np.ndarray    # windows: (n,) the song after each; chunks: (n, length) the song after each input
+                           # position, -100 = padding
+    names: np.ndarray      # (n, width) word IDs of the example's playlist name (0 = padding)
+    starts: np.ndarray = None  # chunks: (n,) where each chunk's first song is in Dataset.fit_songs: its songs and
+                               # the ones after it, for training on the next several songs (chunk_targets)
+
+    def __len__(self):
+        return len(self.targets)
+
+
+@dataclass
 class Dataset:
     vocab: list           # vocab[i] is the key (title or URI) of song i
     names: list           # names[i] is the track name of song i, for display
@@ -226,15 +241,11 @@ class Dataset:
     artist_names: list    # artist_names[a] is its name, for display
     name_words: list      # name_words[i] is the word with ID i + 1 (0 is padding)
     # The retriever's training playlists (the ranker's "part-A playlists", as opposed to its own part-B ones):
-    X_train: np.ndarray   # (n, context_length) windows of them; None with the every-position objective, which
-                          # trains on Xc_train instead (see last_position_inputs_needed)
-    Y_train: np.ndarray   # (n,) each window's next song (kept for the most-popular baseline)
-    N_train: np.ndarray   # (n, width) word IDs of each window's playlist name (None as for X_train)
-    Xc_train: np.ndarray  # every-position training chunks, see chunks_from_arrays: inputs,
-    Yc_train: np.ndarray  # targets (-100 = padding),
-    Nc_train: np.ndarray  # and name word IDs of each chunk's playlist
-    Gc_train: np.ndarray  # (chunks,) where each chunk's first song is in fit_songs: its songs and the ones after
-                          # it, for training on the next several songs (chunk_targets)
+    windows: Examples     # windows of context_length songs and the song after each (the last-position
+                          # objective); inputs and names None with the every-position objective, which trains on
+                          # chunks instead (see last_position_inputs_needed); targets kept for the most-popular
+                          # baseline
+    chunks: Examples      # every-position training chunks (chunks_from_arrays), with their starts
     fit_songs: np.ndarray    # those playlists concatenated: vocab IDs, -1 = outside the vocab;
     fit_offsets: np.ndarray  # where each playlist starts in fit_songs, plus the end
     val: Cases            # validation: picks the retriever's best check (a fixed sample of val_max_windows)
@@ -251,8 +262,8 @@ class Dataset:
 
 def last_position_inputs_needed(cfg):
     """False when the config trains with the every-position objective: then the last-position
-    training windows' inputs (X_train, N_train; 2.6 GB at 1M) are never read, so they aren't kept.
-    Y_train is kept: the most-popular baseline counts its targets."""
+    training windows' inputs and names (2.6 GB at 1M) are never read, so they aren't kept.
+    Their targets are kept: the most-popular baseline counts them."""
     return cfg.train is None or cfg.train.objective != "every_position"
 
 
@@ -358,8 +369,8 @@ def examples_from_splits(cfg, encoded, fit, rank, val, held_out):
             inputs, lengths = window_inputs(X, H, d.input_length)
         return Cases(X, Y, N, inputs, lengths, H, offsets)
 
-    return dict(X_train=X_train, Y_train=Y_train, N_train=N_train,
-                Xc_train=Xc_train, Yc_train=Yc_train, Nc_train=encoded[fit_idx][Pc_train], Gc_train=Gc_train,
+    return dict(windows=Examples(X_train, Y_train, N_train),
+                chunks=Examples(Xc_train, Yc_train, encoded[fit_idx][Pc_train], Gc_train),
                 fit_songs=fit_songs, fit_offsets=fit_offsets,
                 val=cases_with_inputs(X_val, Y_val, N_val, H_val, val_offsets),
                 test=cases_with_inputs(X_test, Y_test, N_test, H_test, test_offsets),
@@ -710,5 +721,5 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Build the dataset and print its sizes.")
     ap.add_argument("--config", required=True)
     ds = build_dataset(load_config(ap.parse_args().config))
-    print(f"songs {len(ds.vocab):,} | train {len(ds.Y_train):,} | "
+    print(f"songs {len(ds.vocab):,} | train {len(ds.windows):,} | "
           f"validation {len(ds.val):,} | held-out {len(ds.test):,}")

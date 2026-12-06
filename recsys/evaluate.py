@@ -149,7 +149,7 @@ def evaluate(config_path, train_seed, all_held_out=False, windows=None):
     # context_length).
     model_ranks = lambda c: rank_and_loss(model, c.inputs, c.names, c.targets, device, lengths=c.lengths)[0]
 
-    pop, counts = popularity_scores(ds.Y_train, len(ds.vocab))  # training targets only
+    pop, counts = popularity_scores(ds.windows.targets, len(ds.vocab))  # training targets only
 
 
     # Older checkpoints (validated once per epoch) store "epoch" instead of "check".

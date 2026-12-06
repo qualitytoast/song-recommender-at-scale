@@ -266,7 +266,7 @@ def test_each_window_gets_its_own_playlists_name(tmp_path):
     write_slice(tmp_path, "mpd.slice.0-19.json", playlists, names)
     ds = build_dataset(tiny_config(tmp_path, "train", "separate_playlists", 0.1))
     ids = {t: i for i, t in enumerate(ds.vocab)}
-    for X, Y, N in [(ds.X_train, ds.Y_train, ds.N_train), (ds.test.context, ds.test.targets, ds.test.names)]:
+    for X, Y, N in [(ds.windows.inputs, ds.windows.targets, ds.windows.names), (ds.test.context, ds.test.targets, ds.test.names)]:
         for x, y, n in zip(X, Y, N):
             run = list(x) + [y]  # window + target: 3 consecutive songs in its playlist
             homes = [k for k, p in enumerate(playlists)
@@ -357,8 +357,8 @@ def test_chunks_contain_every_full_window_target(tmp_path):
     # predicted somewhere in the chunks, from the same last song.
     write_tiny_mpd(tmp_path)
     ds = build_dataset(tiny_config(tmp_path, "train", "separate_playlists", 0.1))
-    chunk_pairs = {(x, y) for xr, yr in zip(ds.Xc_train, ds.Yc_train) for x, y in zip(xr, yr) if y != -100}
-    window_pairs = set(zip(ds.X_train[:, -1], ds.Y_train))
+    chunk_pairs = {(x, y) for xr, yr in zip(ds.chunks.inputs, ds.chunks.targets) for x, y in zip(xr, yr) if y != -100}
+    window_pairs = set(zip(ds.windows.inputs[:, -1], ds.windows.targets))
     assert window_pairs <= chunk_pairs
 
 

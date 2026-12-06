@@ -466,7 +466,7 @@ def make_featurizer(rc, ds, retriever, device):
     and pair counts come from the retriever's part-A playlists only."""
     if not rc.features:
         return None
-    popularity = np.bincount(ds.Yc_train[ds.Yc_train != -100], minlength=len(ds.vocab))
+    popularity = np.bincount(ds.chunks.targets[ds.chunks.targets != -100], minlength=len(ds.vocab))
     no_pairs = (np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64))
     pairs = (pair_counts(ds.fit_songs, ds.fit_offsets, len(ds.vocab))
              if {"cooccurrence", "history"} & set(rc.features) else no_pairs)
@@ -863,7 +863,7 @@ def evaluate_ranker(config_path, seed, all_held_out=False, windows=None):
     val_ranks = val_all_ranks[:, 0]
     retriever_all_ranks = final_target_ranks(scores, ids, cases.T)  # its own order within its shortlist
     retriever_ranks = retriever_all_ranks[:, 0]                      # = its full ranks
-    pop, _ = popularity_scores(ds.Y_train, len(ds.vocab))
+    pop, _ = popularity_scores(ds.windows.targets, len(ds.vocab))
     scored = lambda r: score(r, (rc.shortlist,))  # with recall at the shortlist size, whatever it is
     pair = f"retriever + ranker (top {rc.shortlist})"
     results = {"best_check": checkpoint["check"], "search": rc.search_name(), "windows": windows,

@@ -39,8 +39,8 @@ if __name__ == "__main__":
         sys.exit(f"{len(missing):,} vocab artists are missing from {args.genres}; fetch them first")
 
     song_artist = ds.song_features["artist"][0]
-    as_target = np.bincount(song_artist[ds.Y_train], minlength=len(uris))
-    as_input = np.bincount(song_artist[ds.X_train].ravel(), minlength=len(uris))
+    as_target = np.bincount(song_artist[ds.windows.targets], minlength=len(uris))
+    as_input = np.bincount(song_artist[ds.windows.inputs].ravel(), minlength=len(uris))
     has_genres = np.array([bool(artist_genres[u]) for u in uris])
     with open(args.genres, encoding="utf-8") as f:
         matched_uris = {r["artist_uri"] for r in map(json.loads, f) if r["mbids"]}

@@ -219,11 +219,10 @@ def train(config_path, train_seed):
     t = cfg.train
     every_position = t.objective == "every_position"
     # Training examples: windows (one target each) or chunks (a target at every position).
-    X_train, Y_train, N_train = ((ds.Xc_train, ds.Yc_train, ds.Nc_train) if every_position
-                                 else (ds.X_train, ds.Y_train, ds.N_train))
-    X_cpu, Y_cpu, N_cpu = X_train, Y_train, N_train  # numpy copies: the CPU works out which rows a batch uses
+    examples = ds.chunks if every_position else ds.windows
+    X_cpu, Y_cpu, N_cpu = examples.inputs, examples.targets, examples.names  # the CPU works out which rows a batch uses
     song_features = {name: ds.song_features[name][0] for name in model.feature_names}
-    X_train, Y_train, N_train = (torch.from_numpy(a).to(device) for a in (X_train, Y_train, N_train))
+    X_train, Y_train, N_train = (torch.from_numpy(a).to(device) for a in (X_cpu, Y_cpu, N_cpu))
     # Real targets per training example, on the CPU: counting a batch's targets for the
     # validation schedule then needs no GPU -> CPU wait. Counted before augmentation,
     # so one epoch is the same number of targets with or without it.
@@ -342,7 +341,7 @@ def train(config_path, train_seed):
                 if every_position:
                     Y = Y.masked_fill(ignored_targets(hidden, mid_shuffle.to(device)), -100)
             if several:  # the next target_songs songs (and, per extra head, the song further ahead)
-                T_cpu = chunk_targets(ds.fit_songs, ds.fit_offsets, ds.Gc_train[order_cpu[i:i + batch_size].numpy()],
+                T_cpu = chunk_targets(ds.fit_songs, ds.fit_offsets, ds.chunks.starts[order_cpu[i:i + batch_size].numpy()],
                                       width)
                 T = torch.from_numpy(T_cpu).to(device)
                 random_songs = draw_random_songs(t.sampled_negatives, vocab_size, negative_gen, draw_probs)
