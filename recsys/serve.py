@@ -43,6 +43,7 @@ recsys.frontdesk.ShardedRecommender (per-song data in the shard servers), loaded
 which FastAPI runs in worker threads; the Recommender answers one request at a time.
 """
 import argparse
+import json
 import os
 import time
 from contextlib import asynccontextmanager
@@ -163,6 +164,9 @@ def create_app(bundle, device="cpu", shards=None, deadline=2.0, redis_url=None, 
     admission, menu_admission = Admission(max_pending, max_wait_ms), Admission(max_pending_menu)
     if switch_file and not shards:
         raise ValueError("switching versions needs shards: the one-process recommender loads one version")
+    if batch > 1 and not json.loads((Path(bundle) / "settings.json").read_text())["causal"]:
+        # a batch pads shorter playlists after their songs, and only a causal retriever never looks at the padding
+        raise ValueError("batching needs a causal retriever: this bundle's would read the padding of shorter playlists")
 
     def build(update=None, share=None):
         """A recommender for one version of the bundle (update: an update's folder; None: the bundle itself)."""

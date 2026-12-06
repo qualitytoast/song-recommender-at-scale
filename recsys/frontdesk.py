@@ -283,6 +283,8 @@ class ShardedRecommender(Catalog):
             X_glob[r, :len(X)], N[r, :len(n)] = X, n
         clock.mark("shards: input songs")
         self.retriever.song_embedding.rows = torch.from_numpy(in_rows["retriever_inputs"]).to(device)
+        # the padding (local ID 0, a real song) comes after each row's songs, which a causal retriever never lets
+        # them see; serve.create_app refuses to batch a bundle whose retriever isn't causal
         h = mixed_query_vectors(self.retriever, np.searchsorted(uniq_in, X_glob), N, device, mixes, lengths=lengths)
         if ws[live].any():  # each request's own taste vector (a row of zeros, weight 0, for one without)
             T = np.stack([tastes[i] if tastes[i] is not None else np.zeros(h.shape[1], h.dtype) for i in live])
