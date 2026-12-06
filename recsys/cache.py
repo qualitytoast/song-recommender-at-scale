@@ -16,16 +16,18 @@ import time
 
 import redis
 
+from recsys.tally import Tally
+
 
 class Cache:
     def __init__(self, url, ttl=3600, timeout=0.1, cooldown=1.0, client=None):
         self.client = client or redis.Redis.from_url(url, socket_timeout=timeout, socket_connect_timeout=timeout)
         self.ttl, self.cooldown = ttl, cooldown
         self.skip_until = 0.0
-        self.stats = {"hits": 0, "misses": 0, "errors": 0}
+        self.stats = Tally("hits", "misses", "errors")
 
     def _failed(self):
-        self.stats["errors"] += 1
+        self.stats.add("errors")
         self.skip_until = time.monotonic() + self.cooldown
 
     def get(self, key):
@@ -37,7 +39,7 @@ class Cache:
         except redis.RedisError:
             self._failed()
             return None
-        self.stats["hits" if value is not None else "misses"] += 1
+        self.stats.add("hits" if value is not None else "misses")
         return None if value is None else json.loads(value)
 
     def set(self, key, value):

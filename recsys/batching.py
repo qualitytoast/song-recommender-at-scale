@@ -11,25 +11,36 @@ from concurrent.futures import Future
 from recsys.admission import Overloaded
 
 
+def batch_failed(error):
+    """One request's own error for a batch that failed as a whole, caused by `error`. Each waiting thread raises
+    its request's error, and raising one exception object in several threads at once tangles their tracebacks
+    together in it."""
+    own = RuntimeError(f"its batch failed: {type(error).__name__}: {error}")
+    own.__cause__ = error
+    return own
+
+
 class Batcher:
-    def __init__(self, run_batch, max_batch=16, wait_ms=2.0):
-        """run_batch(list of requests) -> one result per request (an Exception for a failed one)."""
+    def __init__(self, run_batch, max_batch=16, wait_ms=2.0, admission=None):
+        """run_batch(list of requests) -> one result per request (an Exception for a failed one). admission: a
+        recsys.admission.Admission whose max_wait drops (and counts) requests that waited too long to start."""
         self.run_batch, self.max_batch, self.wait = run_batch, max_batch, wait_ms / 1000
+        self.admission = admission
         self.queue = queue.Queue()
         self.sizes = []  # every batch's size, for reports
-        self.dropped = 0  # requests that waited past their deadline: never computed
         self.closed, self.lock = False, threading.Lock()
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
-    def submit(self, request, deadline=None):
+    def submit(self, request, arrived=None):
         """The request's result (waits for its batch); raises the request's own error, if it had one, or
-        Overloaded if it couldn't start by `deadline` (time.monotonic()) or the batcher is closed."""
+        Overloaded if the admission policy says one that arrived at `arrived` (time.monotonic()) waited too long
+        to start, or the batcher is closed."""
         future = Future()
         with self.lock:
             if self.closed:
                 raise Overloaded("busy: this version was just replaced; try again")
-            self.queue.put((request, future, deadline))
+            self.queue.put((request, future, arrived))
         return future.result()
 
     def close(self):
@@ -60,22 +71,28 @@ class Batcher:
                     closing = True
                     break
                 batch.append(item)
-            now = time.monotonic()
-            stale = [(r, f) for r, f, d in batch if d is not None and now > d]  # waited too long: dropped
-            batch = [(r, f) for r, f, d in batch if d is None or now <= d]
-            for _, future in stale:
-                self.dropped += 1
-                future.set_exception(Overloaded("busy: waited too long to start; try again"))
+            batch = [(r, f) for r, f, arrived in batch if self.started(f, arrived)]
             if not batch:
                 continue
             self.sizes.append(len(batch))
             try:
                 results = self.run_batch([request for request, _ in batch])
-            except Exception as e:  # the whole batch failed: each request gets the error
-                results = [e] * len(batch)
+            except Exception as e:  # the whole batch failed (a request's own error comes back as its result)
+                results = [batch_failed(e) for _ in batch]
             for (_, future), result in zip(batch, results):
                 future.set_exception(result) if isinstance(result, Exception) else future.set_result(result)
 
+    def started(self, future, arrived):
+        """Whether a request may start now; if it waited too long (admission.check_started, which counts it),
+        its future gets the Overloaded error instead."""
+        try:
+            if self.admission is not None and arrived is not None:
+                self.admission.check_started(arrived)
+            return True
+        except Overloaded as e:
+            future.set_exception(e)
+            return False
+
     def report(self):
         return {"batches": len(self.sizes), "mean_size": round(sum(self.sizes) / len(self.sizes), 2) if self.sizes else None,
-                "largest": max(self.sizes, default=None), "dropped_waited_too_long": self.dropped}
+                "largest": max(self.sizes, default=None)}

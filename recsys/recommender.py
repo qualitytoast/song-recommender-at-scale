@@ -20,14 +20,15 @@ import bisect
 import json
 import threading
 import time
-from collections import ChainMap
+from collections import ChainMap, Counter
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import torch
 from torch import nn
 
-from recsys.admission import Overloaded  # noqa: F401  (raised through compute)
+from recsys.tally import Tally
 from recsys.tracing import GC
 from recsys.bundle import name_key
 from recsys.data import encode_names
@@ -67,19 +68,29 @@ def pick_top(ids, scores, song_artist, max_per_artist, k=TOP):
     its artist are in (0: no limit). Too few artists to fill k: the best skipped songs fill the rest."""
     if not max_per_artist:
         return ids[:k], scores[:k]
-    artists = song_artist[ids]
-    count = {}
-    keep = np.zeros(len(ids), dtype=bool)
-    for i, a in enumerate(artists.tolist()):
-        if count.get(a, 0) < max_per_artist:
-            count[a] = count.get(a, 0) + 1
-            keep[i] = True
-            if keep.sum() == k:
+    chosen, skipped, count = [], [], Counter()  # positions in the ranked list; songs chosen per artist
+    for i, artist in enumerate(song_artist[ids].tolist()):
+        if count[artist] < max_per_artist:
+            count[artist] += 1
+            chosen.append(i)
+            if len(chosen) == k:
                 break
-    chosen = np.flatnonzero(keep)
-    if len(chosen) < k:
-        chosen = np.sort(np.concatenate([chosen, np.flatnonzero(~keep)[:k - len(chosen)]]))
+        else:
+            skipped.append(i)
+    if len(chosen) < k:  # too few artists: the best skipped songs fill the rest, all in ranked order
+        chosen = sorted(chosen + skipped[:k - len(chosen)])
     return ids[chosen], scores[chosen]
+
+
+class Query(NamedTuple):
+    """One request's model inputs: its song IDs (oldest first), its name-word IDs ((1, width), Catalog.encode_name),
+    how much the retriever's guesses after earlier songs count (MIX), and a taste vector pulling the search toward a
+    listener with weight w (recsys.taste.blend; None and 0.0: not personalized)."""
+    song_ids: list
+    name_ids: np.ndarray
+    mix: float = MIX
+    taste: np.ndarray | None = None
+    w: float = 0.0
 
 
 class NoKnownSongs(ValueError):
@@ -88,6 +99,10 @@ class NoKnownSongs(ValueError):
     def __init__(self, ignored):
         super().__init__("none of the songs are in the catalog")
         self.ignored = ignored
+
+
+class ShardsUnavailable(RuntimeError):
+    """Too many shards failed to answer a request at all (recsys.frontdesk): HTTP 503, try again shortly."""
 
 
 def serving_retriever(settings, song_inputs):
@@ -216,7 +231,7 @@ class Catalog:
         self.song_search = None  # a recsys.song_search.SongSearch (typo-tolerant), if set: the menu asks it first
         self.profiles = {}  # key -> recsys.taste.Profile: a request naming one is personalized (load_profiles)
         self.batcher = None  # a recsys.batching.Batcher, if requests are answered in batches
-        self.answers = {"total": 0, "partial": 0, "cached": 0}  # counts for /health
+        self.answers = Tally("total", "partial", "cached")  # counts for /health
         self.admission = None  # a recsys.admission.Admission: requests that waited too long are dropped
 
     def load(self, name):
@@ -224,6 +239,10 @@ class Catalog:
 
     def close(self):
         pass
+
+    def shard_states(self):
+        """Each shard's state for /health ([{index, address, up, ...}], recsys.frontdesk), or None: no shards here."""
+        return None
 
     def load_profiles(self, folder):
         """Load the taste profiles in folder (*.npz, recsys.taste) built for this bundle (its base version: an
@@ -338,16 +357,16 @@ class Catalog:
                   "ignored": ignored, "version": self.version, "personalized": profile is not None}
         key = (f"rec:{self.version}:{','.join(str(j) for _, j in used)}:{','.join(map(str, name_ids[0]))}"
                f":a{max_per_artist}:m{mix}" + (f":p{profile.cache_id()}" if profile else ""))
-        self.answers["total"] += 1
+        self.answers.add("total")
         traced = lambda calls: {"trace": {"start_s": start_s, "gc_ms": round(GC.ms - gc_ms, 3),
                                           "shard_calls": calls}} if trace else {}
         if self.cache and not fresh and (cached := self.cache.get(key)) is not None:
-            self.answers["cached"] += 1
+            self.answers.add("cached")
             return {"recommendations": cached, **answer, "partial": False, "cached": True,
                     "timings_ms": {"lookup": round(lookup_ms, 3), "total": round((time.perf_counter() - start) * 1000, 3)},
                     **traced([])}
         times, recommendations, notes = self.compute(used, name_ids, arrived, max_per_artist, mix, profile)
-        self.answers["partial"] += notes["partial"]
+        self.answers.add("partial", int(notes["partial"]))
         if self.cache and not fresh and not notes["partial"]:  # a partial answer mustn't outlive the shard's outage
             self.cache.set(key, recommendations)
         times = {"lookup": lookup_ms, **times}
@@ -357,17 +376,15 @@ class Catalog:
         return {"recommendations": recommendations, **answer, **shown, "cached": False,
                 "timings_ms": {k: round(v, 3) for k, v in times.items()}, **traced(notes.get("shard_calls", []))}
 
-    def compute(self, used, name_ids, arrived=None, max_per_artist=MAX_PER_ARTIST, mix=MIX, profile=None):
+    def compute(self, used, name_ids, arrived, max_per_artist, mix, profile):
         """(timings, the top 10 as dicts (pick_top), notes) for the resolved songs `used` and name-word IDs;
         in a batch with other requests if a batcher is set, else one request at a time. With an admission
-        policy, a request that waited too long to start raises Overloaded instead. With a profile
-        (recsys.taste), its taste vector pulls the query and its artist bonus and skip penalty adjust the
-        ranker's scores before the top 10 are picked."""
-        arrived = time.monotonic() if arrived is None else arrived
+        policy, a request that waited too long to start (arrived: time.monotonic()) raises Overloaded instead.
+        With a profile (recsys.taste), its taste vector pulls the query and its artist bonus and skip penalty
+        adjust the ranker's scores before the top 10 are picked."""
         taste, w = (profile.taste, profile.w) if profile else (None, 0.0)
-        if self.batcher is not None:
-            deadline = self.admission.deadline(arrived) if self.admission else None
-            ids, scores, times, notes = self.batcher.submit(([i for _, i in used], name_ids, mix, taste, w), deadline)
+        if self.batcher is not None:  # dropped there if it waited too long (the batcher's admission)
+            ids, scores, times, notes = self.batcher.submit(Query([i for _, i in used], name_ids, mix, taste, w), arrived)
         else:
             with self.lock:
                 if self.admission:
@@ -394,7 +411,7 @@ class Recommender(Catalog):
         self.ranker = serving_ranker(s, inputs("ranker_song_inputs")).to(self.device)
         load_shared(self.ranker, torch.load(self.path / "ranker_shared.pt", weights_only=True))
         self.features = CandidateFeatures(s["features"], s["songs"], None, (self.load("pair_keys"),
-                                          self.load("pair_counts")), self.device, song_artist=self.load("song_artist"),
+                                          self.load("pair_counts")), self.device, song_artist=self.song_artist,
                                           song_album=self.load("song_album"), song_genres=self.load("song_genres"))
         self.search = SearchWorker()
         self.search.load("songs", (self.path / "search_index.faiss").resolve(), s["ivf_nprobe"])
@@ -416,6 +433,8 @@ class Recommender(Catalog):
         ids, scores = self.search.search("songs", h, s["shortlist"] + extra)
         if s["exclude_input"]:
             ids, scores = drop_input_songs(ids, scores, X, None, s["shortlist"])
+        found = ids[0] >= 0  # FAISS's empty slots (-1), last: the searched clusters held fewer than k songs
+        ids, scores = ids[:, found], scores[:, found]
         clock.mark("search")
         context, cands = torch.from_numpy(X).to(device), torch.from_numpy(ids).long().to(device)
         base = torch.from_numpy(np.ascontiguousarray(scores, dtype=np.float32)).to(device)

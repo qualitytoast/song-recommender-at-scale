@@ -82,7 +82,7 @@ def test_a_broken_redis_never_fails_a_request_and_is_skipped_for_a_while(rec):
     fake = FakeRedis(broken=True)
     rec.cache = Cache(None, client=fake, cooldown=60)
     try:
-        expected = rec.compute([("x", 5)], rec.encode_name(""))[1]
+        expected = rec.compute([("x", 5)], rec.encode_name(""), time.monotonic(), rec.max_per_artist, rec.mix, None)[1]
         out = rec.recommend(["spotify:track:5"])
         assert out["cached"] is False and out["recommendations"] == expected
         calls = fake.calls

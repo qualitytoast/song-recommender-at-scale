@@ -38,14 +38,10 @@ class Admission:
         with self.lock:
             self.pending -= 1
 
-    def deadline(self, arrived):
-        """When a request that arrived at `arrived` (time.monotonic()) must have started, or None."""
-        return None if self.max_wait is None else arrived + self.max_wait
-
     def check_started(self, arrived):
-        """Raise Overloaded if a request that arrived at `arrived` waited longer than max_wait to start."""
-        deadline = self.deadline(arrived)
-        if deadline is not None and time.monotonic() > deadline:
+        """Raise Overloaded (and count it) if a request that arrived at `arrived` (time.monotonic()) waited longer
+        than max_wait to start: called as it starts, one at a time or in a batch (recsys.batching)."""
+        if self.max_wait is not None and time.monotonic() > arrived + self.max_wait:
             with self.lock:
                 self.stats["rejected_waited"] += 1
             raise Overloaded(f"busy: waited over {self.max_wait * 1000:.0f} ms to start; try again")

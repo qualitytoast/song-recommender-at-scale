@@ -43,6 +43,7 @@ recsys.frontdesk.ShardedRecommender (per-song data in the shard servers), loaded
 which FastAPI runs in worker threads; the Recommender answers one request at a time.
 """
 import argparse
+import json
 import os
 import time
 from contextlib import asynccontextmanager
@@ -55,13 +56,14 @@ from pydantic import BaseModel, Field
 
 from recsys import switch
 from recsys.admission import Admission, Overloaded
-from recsys.recommender import TOP, NoKnownSongs, Recommender, version_of
+from recsys.recommender import TOP, NoKnownSongs, Recommender, ShardsUnavailable, version_of
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 
 
 class RecommendRequest(BaseModel):
-    songs: list[str]          # Spotify track URIs or "Track - Artist" text, oldest first; the last 10 known are read
+    songs: list[str]          # Spotify track URIs or "Track - Artist" text, oldest first; the last known ones are read,
+    #                           as many as the bundle's input_length (settings.json)
     name: str | None = None   # the playlist's name, if it has one
     # None: the bundle's default (settings.json; recommender.MAX_PER_ARTIST and MIX if it has none)
     max_per_artist: int | None = Field(None, ge=0, le=TOP)  # at most this many of the 10 by one artist (0: any)
@@ -163,6 +165,9 @@ def create_app(bundle, device="cpu", shards=None, deadline=2.0, redis_url=None, 
     admission, menu_admission = Admission(max_pending, max_wait_ms), Admission(max_pending_menu)
     if switch_file and not shards:
         raise ValueError("switching versions needs shards: the one-process recommender loads one version")
+    if batch > 1 and not json.loads((Path(bundle) / "settings.json").read_text())["causal"]:
+        # a batch pads shorter playlists after their songs, and only a causal retriever never looks at the padding
+        raise ValueError("batching needs a causal retriever: this bundle's would read the padding of shorter playlists")
 
     def build(update=None, share=None):
         """A recommender for one version of the bundle (update: an update's folder; None: the bundle itself)."""
@@ -171,7 +176,7 @@ def create_app(bundle, device="cpu", shards=None, deadline=2.0, redis_url=None, 
             rec = ShardedRecommender(bundle, shards, device, deadline, update=update, share=share)
             if batch > 1:
                 from recsys.batching import Batcher
-                rec.batcher = Batcher(rec.recommend_batch, batch, batch_wait_ms)
+                rec.batcher = Batcher(rec.recommend_batch, batch, batch_wait_ms, admission)
         else:
             rec = Recommender(bundle, device)
         try:
@@ -232,9 +237,7 @@ def create_app(bundle, device="cpu", shards=None, deadline=2.0, redis_url=None, 
             raise HTTPException(400, {"error": str(e), "ignored": e.ignored})
         except Overloaded as e:
             raise busy(str(e))
-        except RuntimeError as e:  # frontdesk.ShardsUnavailable: too few shards answered
-            if type(e).__name__ != "ShardsUnavailable":
-                raise
+        except ShardsUnavailable as e:  # too few shards answered
             raise HTTPException(503, {"error": str(e)})
         finally:
             admission.leave()
@@ -255,7 +258,7 @@ def create_app(bundle, device="cpu", shards=None, deadline=2.0, redis_url=None, 
     @app.get("/health")
     def health():
         rec = app.state.recommender
-        shards = rec.shard_states() if hasattr(rec, "shard_states") else None
+        shards = rec.shard_states()
         status = "ok" if shards is None or all(s["up"] for s in shards) else "degraded"
         return {"status": status, "version": rec.version, "base_version": rec.base_version, "songs": len(rec.uris),
                 "switch": app.state.switcher.report() if app.state.switcher else None,

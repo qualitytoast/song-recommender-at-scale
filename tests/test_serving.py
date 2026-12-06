@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import torch
 
-from recsys.export import write_manifest
+from recsys.bundle import write_manifest
 from recsys.rank_features import CandidateFeatures
 from recsys.ranker import build_shortlists, feature_fn, rerank
 from recsys.recommender import NoKnownSongs, Recommender, pick_top
@@ -133,6 +133,16 @@ def test_the_version_comes_from_every_file(served, tmp_path):
     (copy / "settings.json").write_text(json.dumps({**settings, "shortlist": 16}))
     assert write_manifest(copy) != rec.version
     assert rec.path.name == f"tiny-{rec.version}"
+
+
+def test_batching_a_bundle_whose_retriever_is_not_causal_is_refused(tmp_path):
+    from recsys.serve import create_app
+    path, *_ = write_tiny_bundle(tmp_path)
+    settings = json.loads((path / "settings.json").read_text())
+    (path / "settings.json").write_text(json.dumps({**settings, "causal": False}))
+    with pytest.raises(ValueError, match="causal"):
+        create_app(path, shards=["127.0.0.1:1"], batch=4)
+    create_app(path, shards=["127.0.0.1:1"], batch=1)  # one request at a time: no padding, fine (loads at startup)
 
 
 def test_the_http_api(served, tmp_path):

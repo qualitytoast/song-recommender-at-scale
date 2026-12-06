@@ -29,7 +29,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from recsys.export import write_manifest  # noqa: E402
+from recsys.bundle import write_manifest  # noqa: E402
 
 ENV = {**os.environ, "PATH": f"{Path.home()}/.docker/bin:{os.environ['PATH']}"}
 STACK, EDGE = "docker/bluegreen/stack.yml", "docker/bluegreen/edge.yml"

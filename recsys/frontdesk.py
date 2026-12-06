@@ -11,8 +11,9 @@ time (gRPC futures), each with a deadline:
      ID) into the overall top k, input songs dropped, the best `shortlist` kept
   3. the candidates' rows from their shards, and the appeared-together counts (input song -> candidate)
      from the candidates' shards
-The ~110 songs of a request get local IDs (inputs first, then candidates), and the models and the
-ranker's extra inputs run on tables of just those songs: the same code and numbers as with the whole
+Requests are answered in batches (recommend_batch; one request alone is a batch of one): the ~110 songs of
+each request (its inputs and candidates) get local IDs, their places among the batch's songs, and the models
+and the ranker's extra inputs run on tables of just those songs: the same code and numbers as with the whole
 catalog, so the answers equal the single-process Recommender's. Startup checks that the shards serve
 this bundle's version, as shards 0..N-1 of N over the same catalog (and every request carries the
 version, which a shard refuses if it differs).
@@ -22,8 +23,8 @@ shard unavailable is retried up to twice; a shard given as several copies ("a:1|
 several addresses, as `docker compose --scale` makes) gets each call on the next healthy copy (round
 robin, skipping copies whose gRPC health service doesn't say SERVING). If every copy of a shard fails
 a call, the answer is made from the other shards and flagged: "partial": true and "missing_shards"
-(input songs and candidates it holds are left out). Only if no input song or no search result is left
-does the request fail (ShardsUnavailable: HTTP 503). A circuit breaker keeps one stuck shard from
+(input songs and candidates it holds are left out). Only if no input song, no search result or no
+candidate is left does the request fail (ShardsUnavailable: HTTP 503). A circuit breaker keeps one stuck shard from
 slowing every request: a shard that let a call run past its deadline is skipped, as if it had failed,
 for `cooldown` seconds; then the next call tries it again. (An unreachable shard fails at once, so it
 costs no waiting and isn't skipped: a copy that died mustn't take its shard's live copies out.)
@@ -39,7 +40,8 @@ from torch import nn
 from recsys.proto import shard_pb2, shard_pb2_grpc
 from recsys.rank_features import CandidateFeatures
 from recsys.ranker import drop_input_songs
-from recsys.recommender import MIX, Catalog, Stopwatch, load_shared, serving_ranker, serving_retriever
+from recsys.recommender import (MIX, Catalog, Query, ShardsUnavailable, Stopwatch, load_shared, serving_ranker,
+                                serving_retriever)
 from recsys.search import mixed_query_vectors
 from recsys.taste import blend
 from recsys.wire import pack, unpack
@@ -59,10 +61,6 @@ SERVICE_CONFIG = json.dumps({
 
 class ShardMismatch(RuntimeError):
     """The shards don't serve this bundle as shards 0..N-1 of N."""
-
-
-class ShardsUnavailable(RuntimeError):
-    """Too many shards failed to answer a request at all."""
 
 
 def shard_target(spec):
@@ -239,104 +237,28 @@ class ShardedRecommender(Catalog):
                 out.setdefault(name, np.zeros((n,) + a.shape[1:], dtype=a.dtype))[at] = a
         return out
 
-    @torch.no_grad()
     def recommend_ids(self, song_ids, name_ids, mix=MIX, taste=None, w=0.0):
-        clock = Stopwatch(self.device)
-        s, device, songs = self.settings, self.device, self.settings["songs"]
-        X = np.asarray(song_ids[-s["input_length"]:], dtype=np.int64)
-        N = np.asarray(name_ids, dtype=np.int64).reshape(1, -1)
-        missing, shard_calls = set(), []
-        # 1. the input songs' rows (songs on a shard that didn't answer are left out)
-        parts, calls = self.lookup_calls(X)
-        replies, failed = self.call_all(calls, shard_calls, "shards: input songs")
-        missing |= failed
-        inputs = self.gather_rows(len(X), parts, replies)
-        keep = ~np.isin(X % len(self.stubs), list(failed))
-        if not keep.any():
-            raise ShardsUnavailable(f"no shard holding the input songs answered (shards {sorted(failed)})")
-        X, inputs = X[keep], {name: a[keep] for name, a in inputs.items()}
-        L = len(X)
-        clock.mark("shards: input songs")
-        self.retriever.song_embedding.rows = torch.from_numpy(inputs["retriever_inputs"]).to(device)
-        context = np.arange(L)[None, :]  # local IDs: the inputs are 0..L-1
-        h = mixed_query_vectors(self.retriever, context, N, device, mix)
-        if taste is not None:
-            h = blend(h, taste, w)
-        clock.mark("retriever")
-        # 2. search every shard, merge what came back
-        k = s["shortlist"] + (L if s["exclude_input"] else 0)
-        replies, failed = self.call_all([(i, stub.Search, shard_pb2.SearchRequest(version=self.version,
-                                                                                  queries=pack(h), k=k))
-                                         for i, stub in enumerate(self.stubs)], shard_calls, "shards: search")
-        missing |= failed
-        replies = [r for r in replies if r is not None]
-        if not replies:
-            raise ShardsUnavailable("no shard answered the search")
-        ids, scores = merge_top([unpack(r.ids) for r in replies], [unpack(r.scores) for r in replies], k)
-        if s["exclude_input"]:
-            ids, scores = drop_input_songs(ids, scores, X[None, :], None, s["shortlist"])
-        clock.mark("shards: search")
-        # 3. the candidates' rows and the counts input song -> candidate, from the candidates' shards
-        cands = ids[0]
-        keys = X[None, :] * songs + cands[:, None]  # (C, L): pair (input l, candidate c)
-        parts, calls = self.lookup_calls(cands)
-        count_parts = self.by_shard(cands)
-        calls += [(o, self.stubs[o].Counts, shard_pb2.CountsRequest(version=self.version,
-                                                                    keys=pack(keys[at].ravel())))
-                  for o, at in count_parts.items()]
-        replies, failed = self.call_all(calls, shard_calls, "shards: candidates")
-        missing |= failed
-        rows = self.gather_rows(len(cands), parts, replies[:len(parts)])
-        counts = np.zeros((len(cands), L), dtype=np.int64)
-        for at, reply in zip(count_parts.values(), replies[len(parts):]):
-            if reply is not None:
-                counts[at] = unpack(reply.counts).reshape(len(at), L)
-        if failed:  # candidates on a shard that didn't answer can't be ranked: leave them out
-            keep = ~np.isin(cands % len(self.stubs), list(failed))
-            cands, scores, counts = cands[keep], scores[:, keep], counts[keep]
-            rows = {name: a[keep] for name, a in rows.items()}
-        C = len(cands)
-        clock.mark("shards: candidates")
-        # the ranker's extra inputs on tables of this request's songs: local IDs 0..L-1 inputs, L.. candidates
-        n_local = L + C
-        position, cand = np.nonzero(counts.T)  # (input position, candidate) pairs ever seen
-        local_keys = position * n_local + (L + cand)  # pair (local input ID, local candidate ID)
-        order = np.argsort(local_keys)
-        features = CandidateFeatures(s["features"], n_local, None, (local_keys[order], counts.T[position, cand][order]),
-                                     device, song_artist=np.concatenate([inputs["artist"], rows["artist"]]),
-                                     song_album=np.concatenate([inputs["album"], rows["album"]]),
-                                     song_genres=np.concatenate([inputs["genres"], rows["genres"]]))
-        context_t = torch.from_numpy(context).to(device)
-        cands_t = torch.arange(L, n_local, device=device)[None, :]
-        base = torch.from_numpy(np.ascontiguousarray(scores, dtype=np.float32)).to(device)
-        ranks = torch.arange(1, C + 1, device=device)[None, :]
-        f = features(context_t, cands_t, base, ranks, base[:, 0], playlist_len=torch.tensor([L], device=device))
-        clock.mark("ranker inputs")
-        self.ranker.retriever.song_embedding.rows = torch.from_numpy(
-            np.concatenate([inputs["ranker_inputs"], rows["ranker_inputs"]])).to(device)
-        rerank = self.ranker(context_t, torch.from_numpy(N).to(device), cands_t, base, f).cpu().numpy()[0]
-        clock.mark("ranker")
-        best = np.argsort(-rerank, kind="stable")
-        notes = {"partial": bool(missing), "shard_calls": shard_calls}
-        if missing:
-            notes["missing_shards"] = sorted(int(i) for i in missing)
-        return cands[best], rerank[best], clock.times, notes
+        """One request: a batch of one (recommend_batch), so both take the same path; raises its
+        ShardsUnavailable."""
+        result = self.recommend_batch([Query(song_ids, name_ids, mix, taste, w)])[0]
+        if isinstance(result, Exception):
+            raise result
+        return result
 
     @torch.no_grad()
-    def recommend_batch(self, requests):
-        """recommend_ids for several (song IDs, name-word IDs[, mix[, taste, w]]) requests at once
-        (recsys.batching): each shard is asked once per round for the whole batch (every distinct song once),
-        and the models run
-        on all of them together, shorter inputs padded (and masked, as for any-length cases). Returns one
-        (ids, scores, timings, notes) per request, or a ShardsUnavailable for a request none of whose input
-        songs could be read."""
+    def recommend_batch(self, queries):
+        """recommend_ids for several requests (recommender.Query) at once (recsys.batching): each shard is asked
+        once per round for the whole batch (every distinct song once), and the models run on all of them
+        together, shorter inputs padded (and masked, as for any-length cases). Returns one (ids, scores, timings,
+        notes) per request, or a ShardsUnavailable for a request none of whose input songs, or none of whose
+        candidates, could be read."""
         clock = Stopwatch(self.device)
         s, device, songs, n_shards = self.settings, self.device, self.settings["songs"], len(self.stubs)
-        Xs = [np.asarray(r[0][-s["input_length"]:], dtype=np.int64) for r in requests]
-        names = [np.asarray(r[1], dtype=np.int64).reshape(-1) for r in requests]
-        mixes = np.array([r[2] if len(r) > 2 else MIX for r in requests], dtype=np.float64)
-        tastes = [r[3] if len(r) > 3 else None for r in requests]
-        ws = np.array([r[4] if len(r) > 4 and r[3] is not None else 0.0 for r in requests], dtype=np.float64)
+        Xs = [np.asarray(q.song_ids[-s["input_length"]:], dtype=np.int64) for q in queries]
+        names = [np.asarray(q.name_ids, dtype=np.int64).reshape(-1) for q in queries]
+        mixes = np.array([q.mix for q in queries], dtype=np.float64)
+        tastes = [q.taste for q in queries]
+        ws = np.array([q.w if q.taste is not None else 0.0 for q in queries], dtype=np.float64)
         missing, shard_calls = set(), []
         # 1. the rows of every input song of the batch
         uniq_in = np.unique(np.concatenate(Xs))
@@ -359,6 +281,8 @@ class ShardedRecommender(Catalog):
             X_glob[r, :len(X)], N[r, :len(n)] = X, n
         clock.mark("shards: input songs")
         self.retriever.song_embedding.rows = torch.from_numpy(in_rows["retriever_inputs"]).to(device)
+        # the padding (local ID 0, a real song) comes after each row's songs, which a causal retriever never lets
+        # them see; serve.create_app refuses to batch a bundle whose retriever isn't causal
         h = mixed_query_vectors(self.retriever, np.searchsorted(uniq_in, X_glob), N, device, mixes, lengths=lengths)
         if ws[live].any():  # each request's own taste vector (a row of zeros, weight 0, for one without)
             T = np.stack([tastes[i] if tastes[i] is not None else np.zeros(h.shape[1], h.dtype) for i in live])
@@ -373,7 +297,7 @@ class ShardedRecommender(Catalog):
         missing |= failed
         replies = [r for r in replies if r is not None]
         if not replies:
-            return [ShardsUnavailable("no shard answered the search")] * len(requests)
+            return [ShardsUnavailable("no shard answered the search") for _ in queries]  # each its own (see batching)
         id_parts, score_parts = [unpack(r.ids) for r in replies], [unpack(r.scores) for r in replies]
         merged = [merge_top([p[r:r + 1] for p in id_parts], [p[r:r + 1] for p in score_parts], k) for r in range(B)]
         cands, scores = np.concatenate([m[0] for m in merged]), np.concatenate([m[1] for m in merged])
@@ -382,10 +306,11 @@ class ShardedRecommender(Catalog):
         clock.mark("shards: search")
         # 3. the rows of every candidate, and the counts (input -> candidate) of every pair, each once
         C = cands.shape[1]
-        uniq_c = np.unique(cands)
+        empty = cands < 0  # FAISS's empty slots (-1), last in a row: the searched clusters held fewer than k songs
+        uniq_c = np.unique(cands[~empty])
         real = np.arange(L)[None, None, :] < lengths[:, None, None]  # (B, 1, L)
         pairs = (X_glob[:, None, :] * songs + cands[:, :, None])  # (B, C, L)
-        uniq_keys = np.unique(pairs[np.broadcast_to(real, pairs.shape)])
+        uniq_keys = np.unique(pairs[real & ~empty[:, :, None]])
         parts, calls = self.lookup_calls(uniq_c)
         count_parts = self.by_shard(uniq_keys % songs)  # each pair from its later song's shard
         calls += [(o, self.stubs[o].Counts, shard_pb2.CountsRequest(version=self.version, keys=pack(uniq_keys[at])))
@@ -398,7 +323,12 @@ class ShardedRecommender(Catalog):
         for at, reply in zip(count_parts.values(), replies[len(parts):]):
             if reply is not None:
                 key_counts[at] = unpack(reply.counts)
-        lost = np.isin(cands % n_shards, list(failed))  # candidates that can't be ranked: never chosen
+        lost = np.isin(cands % n_shards, list(failed)) | empty  # candidates that can't be ranked: never chosen
+        unranked = lost.all(axis=1)  # requests none of whose candidates' shards answered: nothing to rank
+        for r in np.flatnonzero(unranked):
+            results[live[r]] = ShardsUnavailable("no shard holding the shortlist's songs answered")
+        if unranked.all():  # (and with no candidate's rows at all, there are no tables to build)
+            return results
         clock.mark("shards: candidates")
         # the ranker's extra inputs on a table of the batch's songs
         table = np.union1d(uniq_in, uniq_c)
@@ -432,6 +362,8 @@ class ShardedRecommender(Catalog):
             notes["missing_shards"] = sorted(int(i) for i in missing)
         times = {**clock.times, "batch size": B}
         for r, i in enumerate(live):
+            if unranked[r]:
+                continue
             best = np.argsort(-rerank[r], kind="stable")
             best = best[np.isfinite(rerank[r, best])]
             results[i] = (cands[r, best], rerank[r, best], times, notes)
