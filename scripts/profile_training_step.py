@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 
 from recsys.config import load_config  # noqa: E402
 from recsys.data import build_dataset  # noqa: E402
-from recsys.lazy_adam import LazyAdamW, used_rows  # noqa: E402
+from recsys.lazy_adam import LazyAdamW, chunk_rows  # noqa: E402
 from recsys.model import build_model  # noqa: E402
 from recsys.sampled import (candidate_set, draw_random_songs, log_q, random_probs,  # noqa: E402
                             sampled_softmax_loss)
@@ -136,9 +136,10 @@ def main():
         mark("backward")
         if lazy:
             idx_cpu = order_cpu[start_row:start_row + B].numpy()
-            cand_cpu = np.concatenate([np.clip(ds.Yc_train[idx_cpu].ravel(), 0, None), random_songs.numpy()])
-            optimizer.step(used_rows(ds.Xc_train[idx_cpu], cand_cpu, ds.Nc_train[idx_cpu], song_features,
-                                     ds.song_genres if model.input_genres is not None else None, device))
+            Y_cpu = ds.Yc_train[idx_cpu]
+            optimizer.step(chunk_rows(ds.Xc_train[idx_cpu], Y_cpu, Y_cpu, random_songs.numpy(), ds.Nc_train[idx_cpu],
+                                      song_features, ds.song_genres if model.input_genres is not None else None,
+                                      device))
         else:
             optimizer.step()
         mark(f"optimizer step ({t.optimizer})")

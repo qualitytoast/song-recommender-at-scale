@@ -33,7 +33,7 @@ from recsys.data import (build_dataset, case_playlists, case_targets, chunk_targ
                          last_positions)
 from recsys.augment import augment_plan, ignored_targets
 from recsys.metrics import artist_variety, gains_from_ranks, later_precision, multi_target_gains, target_weights
-from recsys.lazy_adam import LazyAdamW, used_rows
+from recsys.lazy_adam import LazyAdamW, chunk_rows
 from recsys.sampled import (candidate_set, draw_random_songs, log_q, multi_target_loss, random_probs,
                             sampled_softmax_loss)
 from recsys.model import build_model, rank_targets
@@ -363,10 +363,9 @@ def train(config_path, train_seed):
             loss.backward()
             if lazy:
                 idx_cpu = order_cpu[i:i + batch_size].numpy()
-                targets_cpu = T_cpu if several else Y_cpu[idx_cpu]
-                candidates_cpu = np.concatenate([np.clip(targets_cpu.ravel(), 0, None), random_songs.numpy()])
-                optimizer.step(used_rows(X_cpu[idx_cpu], candidates_cpu, N_cpu[idx_cpu], song_features,
-                                         ds.song_genres if model.input_genres is not None else None, device))
+                optimizer.step(chunk_rows(X_cpu[idx_cpu], Y_cpu[idx_cpu], T_cpu if several else Y_cpu[idx_cpu],
+                                          random_songs.numpy(), N_cpu[idx_cpu], song_features,
+                                          ds.song_genres if model.input_genres is not None else None, device))
             else:
                 optimizer.step()
             loss_sum += loss.detach() * (Y != -100).sum()
