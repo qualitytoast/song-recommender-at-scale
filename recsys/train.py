@@ -224,10 +224,10 @@ def train(config_path, train_seed):
     X_cpu, Y_cpu, N_cpu = examples.inputs, examples.targets, examples.names  # the CPU works out which rows a batch uses
     song_features = {name: ds.song_features[name][0] for name in model.feature_names}
     X_train, Y_train, N_train = (torch.from_numpy(a).to(device) for a in (X_cpu, Y_cpu, N_cpu))
-    # Real targets per training example, on the CPU: counting a batch's targets for the
-    # validation schedule then needs no GPU -> CPU wait. Counted before augmentation,
-    # so one epoch is the same number of targets with or without it.
-    example_targets = (Y_train != -100).reshape(len(Y_train), -1).sum(dim=1).cpu()
+    # Real targets per training example, counted from the CPU copy and kept there: counting a batch's targets for
+    # the validation schedule then needs no GPU -> CPU wait. Counted before augmentation, so one epoch is the same
+    # number of targets with or without it.
+    example_targets = torch.from_numpy((Y_cpu != -100).reshape(len(Y_cpu), -1).sum(axis=1))
     n_targets = int(example_targets.sum())
     shuffle_gen = torch.Generator().manual_seed(train_seed)  # batch order
     augment_gen = torch.Generator().manual_seed(train_seed + 1_000_000)  # augmentation draws
