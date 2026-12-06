@@ -23,8 +23,8 @@ shard unavailable is retried up to twice; a shard given as several copies ("a:1|
 several addresses, as `docker compose --scale` makes) gets each call on the next healthy copy (round
 robin, skipping copies whose gRPC health service doesn't say SERVING). If every copy of a shard fails
 a call, the answer is made from the other shards and flagged: "partial": true and "missing_shards"
-(input songs and candidates it holds are left out). Only if no input song or no search result is left
-does the request fail (ShardsUnavailable: HTTP 503). A circuit breaker keeps one stuck shard from
+(input songs and candidates it holds are left out). Only if no input song, no search result or no
+candidate is left does the request fail (ShardsUnavailable: HTTP 503). A circuit breaker keeps one stuck shard from
 slowing every request: a shard that let a call run past its deadline is skipped, as if it had failed,
 for `cooldown` seconds; then the next call tries it again. (An unreachable shard fails at once, so it
 costs no waiting and isn't skipped: a copy that died mustn't take its shard's live copies out.)
@@ -250,7 +250,8 @@ class ShardedRecommender(Catalog):
         """recommend_ids for several requests (recommender.Query) at once (recsys.batching): each shard is asked
         once per round for the whole batch (every distinct song once), and the models run on all of them
         together, shorter inputs padded (and masked, as for any-length cases). Returns one (ids, scores, timings,
-        notes) per request, or a ShardsUnavailable for a request none of whose input songs could be read."""
+        notes) per request, or a ShardsUnavailable for a request none of whose input songs, or none of whose
+        candidates, could be read."""
         clock = Stopwatch(self.device)
         s, device, songs, n_shards = self.settings, self.device, self.settings["songs"], len(self.stubs)
         Xs = [np.asarray(q.song_ids[-s["input_length"]:], dtype=np.int64) for q in queries]
