@@ -20,7 +20,7 @@ import bisect
 import json
 import threading
 import time
-from collections import ChainMap
+from collections import ChainMap, Counter
 from pathlib import Path
 from typing import NamedTuple
 
@@ -68,18 +68,17 @@ def pick_top(ids, scores, song_artist, max_per_artist, k=TOP):
     its artist are in (0: no limit). Too few artists to fill k: the best skipped songs fill the rest."""
     if not max_per_artist:
         return ids[:k], scores[:k]
-    artists = song_artist[ids]
-    count = {}
-    keep = np.zeros(len(ids), dtype=bool)
-    for i, a in enumerate(artists.tolist()):
-        if count.get(a, 0) < max_per_artist:
-            count[a] = count.get(a, 0) + 1
-            keep[i] = True
-            if keep.sum() == k:
+    chosen, skipped, count = [], [], Counter()  # positions in the ranked list; songs chosen per artist
+    for i, artist in enumerate(song_artist[ids].tolist()):
+        if count[artist] < max_per_artist:
+            count[artist] += 1
+            chosen.append(i)
+            if len(chosen) == k:
                 break
-    chosen = np.flatnonzero(keep)
-    if len(chosen) < k:
-        chosen = np.sort(np.concatenate([chosen, np.flatnonzero(~keep)[:k - len(chosen)]]))
+        else:
+            skipped.append(i)
+    if len(chosen) < k:  # too few artists: the best skipped songs fill the rest, all in ranked order
+        chosen = sorted(chosen + skipped[:k - len(chosen)])
     return ids[chosen], scores[chosen]
 
 
