@@ -257,7 +257,7 @@ def create_app(bundle, device="cpu", shards=None, deadline=2.0, redis_url=None, 
     @app.get("/health")
     def health():
         rec = app.state.recommender
-        shards = rec.shard_states() if hasattr(rec, "shard_states") else None
+        shards = rec.shard_states()
         status = "ok" if shards is None or all(s["up"] for s in shards) else "degraded"
         return {"status": status, "version": rec.version, "base_version": rec.base_version, "songs": len(rec.uris),
                 "switch": app.state.switcher.report() if app.state.switcher else None,

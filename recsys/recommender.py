@@ -241,6 +241,10 @@ class Catalog:
     def close(self):
         pass
 
+    def shard_states(self):
+        """Each shard's state for /health ([{index, address, up, ...}], recsys.frontdesk), or None: no shards here."""
+        return None
+
     def load_profiles(self, folder):
         """Load the taste profiles in folder (*.npz, recsys.taste) built for this bundle (its base version: an
         update only appends songs, so they still fit); returns how many are loaded. One built for another bundle
