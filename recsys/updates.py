@@ -36,17 +36,12 @@ from pathlib import Path
 
 import numpy as np
 
-from recsys.bundle import file_fingerprint, name_index, name_key, write_manifest
+from recsys.bundle import file_fingerprint, name_index, name_key, version_of, write_manifest
 from recsys.pair_table import AB, grow, with_pairs
 from recsys.shard_slices import PER_SONG
 
 # added_songs.json: one list per field, a song per position
 FIELDS = ("uris", "tracks", "artist", "albums", "keys", "album_ids", "listeners", "joined")
-
-
-def version_of(folder):
-    return json.loads((Path(folder) / "manifest.json").read_text())["version"]
-
 
 def added_songs(folder, base):
     """The songs added since the base, as of folder (the base itself: none)."""

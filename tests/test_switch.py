@@ -18,10 +18,10 @@ import pytest
 
 from recsys import switch
 from recsys.batching import Batcher
-from recsys.bundle import write_manifest
+from recsys.bundle import version_of, write_manifest
 from recsys.frontdesk import ShardMismatch, ShardedRecommender
 from recsys.proto import shard_pb2, shard_pb2_grpc
-from recsys.recommender import Recommender, version_of
+from recsys.recommender import Recommender
 from recsys.taste import adjust, make_profile, save_profile
 from recsys.wire import pack, unpack
 from serving_helpers import ARTISTS, ROOT, V, free_ports, public, shard_servers, slices, write_tiny_bundle

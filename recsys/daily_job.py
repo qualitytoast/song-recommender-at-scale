@@ -63,11 +63,12 @@ from pathlib import Path
 import numpy as np
 
 from recsys import switch
+from recsys.bundle import version_of
 from recsys.daily import (DAY, MAX_NEW, MIN_USERS, LeanServed, Seen, Update, apply_dump, chain, fresh_extract,
                           lean_files, read_window, standins)
 from recsys.pair_table import AB, PairTable
 from recsys.shard_slices import PER_SONG
-from recsys.updates import added_songs, slice_count, version_of, write_update
+from recsys.updates import added_songs, slice_count, write_update
 
 DUMPS = "https://data.metabrainz.org/pub/musicbrainz/listenbrainz/incremental/"
 DUMP_NAME = re.compile(r"listenbrainz-dump-(\d+)-(\d{8})-(\d{6})-incremental")

@@ -29,7 +29,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from recsys.bundle import write_manifest  # noqa: E402
+from recsys.bundle import version_of, write_manifest  # noqa: E402
 
 ENV = {**os.environ, "PATH": f"{Path.home()}/.docker/bin:{os.environ['PATH']}"}
 STACK, EDGE = "docker/bluegreen/stack.yml", "docker/bluegreen/edge.yml"
@@ -99,7 +99,7 @@ def main():
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     blue_bundle = Path(args.bundle)
-    blue_version = json.loads((blue_bundle / "manifest.json").read_text())["version"]
+    blue_version = version_of(blue_bundle)
     cases = json.loads((Path(args.cases) / "cases.json").read_text())["cases"]
 
     run("docker", "compose", "down")  # the main system uses port 8000

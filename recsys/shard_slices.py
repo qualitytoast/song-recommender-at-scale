@@ -24,6 +24,7 @@ import faiss
 import numpy as np
 
 from recsys.ann import ivf_index
+from recsys.bundle import version_of
 from recsys.pair_table import save_pairs
 
 PER_SONG = ("retriever_song_inputs", "ranker_song_inputs", "song_artist", "song_album", "song_genres")
@@ -56,7 +57,7 @@ def write_slices(bundle, shards):
     """Write the N slices of bundle (see the module docstring); returns the shards-N folder."""
     bundle = Path(bundle)
     settings = json.loads((bundle / "settings.json").read_text())
-    version = json.loads((bundle / "manifest.json").read_text())["version"]
+    version = version_of(bundle)
     songs = settings["songs"]
     out = bundle / f"shards-{shards}"
     shutil.rmtree(out, ignore_errors=True)

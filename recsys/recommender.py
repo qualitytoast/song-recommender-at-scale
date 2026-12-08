@@ -28,15 +28,15 @@ import numpy as np
 import torch
 from torch import nn
 
-from recsys.tally import Tally
-from recsys.tracing import GC
-from recsys.bundle import name_key
+from recsys.bundle import name_key, version_of
 from recsys.data import encode_names
 from recsys.model import SongRecommender
 from recsys.rank_features import CandidateFeatures
 from recsys.ranker import CandidateRanker, drop_input_songs
 from recsys.search import SearchWorker, mixed_query_vectors
+from recsys.tally import Tally
 from recsys.taste import adjust, blend, load_profile
+from recsys.tracing import GC
 
 TOP = 10  # recommendations per request
 # MAX_PER_ARTIST and MIX: the defaults for a bundle without its own (settings.json's max_per_artist and mix,
@@ -181,10 +181,6 @@ class BaseNames:
         self.song_id = {uri: i for i, uri in enumerate(self.uris)}
         words = json.loads((path / "name_words.json").read_text())
         self.word_id = {w: i + 1 for i, w in enumerate(words)}  # 0 is padding, as in training
-
-
-def version_of(folder):
-    return json.loads((Path(folder) / "manifest.json").read_text())["version"]
 
 
 class Catalog:

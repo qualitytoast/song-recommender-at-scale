@@ -13,9 +13,9 @@ import pytest
 
 from recsys import daily_job as dj
 from recsys import switch
+from recsys.bundle import version_of
 from recsys.daily import lean_files
 from recsys.listenbrainz import song_key
-from recsys.updates import version_of
 from serving_helpers import ROOT, free_ports, shard_servers, slices, write_tiny_bundle
 from tests.test_listenbrainz import dump_bytes, listen_line
 

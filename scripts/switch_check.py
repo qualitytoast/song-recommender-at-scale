@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from recsys import switch  # noqa: E402
+from recsys.bundle import version_of  # noqa: E402
 
 
 def get(url, timeout=10):
@@ -59,8 +60,7 @@ def main():
     args = ap.parse_args()
     bundle, url = Path(args.bundle), args.url.rstrip("/")
     path = bundle / "switch.json"
-    base_v = json.loads((bundle / "manifest.json").read_text())["version"]
-    update_v = json.loads((bundle / args.update / "manifest.json").read_text())["version"]
+    base_v, update_v = version_of(bundle), version_of(bundle / args.update)
     if switch.read(path) != {"live": switch.BASE, "standby": None} or get(f"{url}/health")["version"] != base_v:
         raise SystemExit(f"the system must serve the bundle itself ({base_v}) with no standby to start")
     cases = json.loads((Path(args.cases) / "cases.json").read_text())["cases"]
