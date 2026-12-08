@@ -440,7 +440,8 @@ def ndcg10(top, target):
 
 
 def check_standby(desk, cases, version, new_uris, warm=20):
-    """Live and standby answer every case (live first, so both are computed or both cached): (report, problems)."""
+    """Live and standby answer every case, each answer computed (FrontDesk asks with X-Recsys-Fresh), so every one is
+    timed: (report, problems)."""
     def answers(standby):
         for case in cases[:warm]:  # a version's first answers pay one-off costs
             desk.recommend(case["songs"], standby)
@@ -450,7 +451,7 @@ def check_standby(desk, cases, version, new_uris, warm=20):
         got = answers(standby)
         ok = [b for code, b, _ in got if code == 200 and b is not None]
         tops = [[r["uri"] for r in b["recommendations"]] if code == 200 and b else [] for code, b, _ in got]
-        computed = [ms for code, b, ms in got if code == 200 and b and not b["cached"]]  # a cached one isn't timed
+        computed = [ms for code, b, ms in got if code == 200 and b]
         out[side] = {"failed": len(got) - len(ok), "partial": sum(b["partial"] for b in ok),
                      "versions": sorted({b["version"] for b in ok}),
                      "ndcg@10": float(np.mean([ndcg10(top, c["target"]) for top, c in zip(tops, cases)])),
