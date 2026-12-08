@@ -180,8 +180,8 @@ def song_key(artist, title):
 
 
 def mpd_lookup(store):
-    """MPD track lookups: by Spotify track ID, and by song key (the version in the most playlists wins);
-    plus each track's playlist count and song key."""
+    """MPD track lookups: by Spotify track ID, and by song key (the version with the most playlist entries wins);
+    plus each track's playlist entries (a track twice in one playlist counts twice) and song key."""
     counts = np.bincount(store.playlist_tracks, minlength=len(store.track_uris))
     by_spotify = {uri.rsplit(":", 1)[1]: i for i, uri in enumerate(store.track_uris)}
     by_name, keys = {}, []
