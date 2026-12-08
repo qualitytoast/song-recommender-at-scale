@@ -47,10 +47,11 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from recsys.daily import (DAY, MAX_NEW, MIN_USERS, Seen, Served, Update, apply_dump, chain, fresh_extract,  # noqa: E402
-                          involving_new, read_window, ruled, standins, with_pairs)
+                          involving_new, read_window, ruled, standins)
 from recsys.lb_extract import utc_seconds  # noqa: E402
 from recsys.lb_store import HELD_OUT, store_song_keys  # noqa: E402
 from recsys.mpd_store import load_store  # noqa: E402
+from recsys.pair_table import with_pairs  # noqa: E402
 from scripts.lb_compare import CATALOG_SETTINGS, answer, as_known, build_catalog_cases, ndcg_at_10  # noqa: E402
 
 TABLES = ("retriever_song_inputs", "ranker_song_inputs", "search_vectors")

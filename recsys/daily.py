@@ -30,7 +30,7 @@ from recsys.lb_extract import MARKER, extract, load_extract, open_source
 from recsys.lb_sessions import by_user_and_time, sessions
 from recsys.lb_store import merged_counts, mode_per_song, noise
 from recsys.listenbrainz import clean_text, dump_window
-from recsys.pair_table import AB, pair_counts, with_pairs  # noqa: F401  (with_pairs: also used from here)
+from recsys.pair_table import AB, pair_counts
 
 DAY = 86_400
 FRESH_DAYS = 30   # listens played longer ago than this before their dump's end are imported history, not counted
