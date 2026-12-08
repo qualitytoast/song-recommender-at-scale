@@ -267,6 +267,33 @@ def test_a_switch_that_gives_up_before_the_flip_lets_the_standby_go(tiny, monkey
         dj.write_state(bundle, state)
 
 
+def test_a_flip_the_front_desk_never_takes_is_switched_back_and_paused(tiny, monkeypatch):
+    """The standby passes its checks, but the front desk never switches to it (as when a shard lost it since): the
+    job must flip back, let it go and pause, not stop with the file naming it live and every later build refused."""
+    bundle, dumps, _ = tiny
+    path = bundle / "switch.json"
+    path.unlink(missing_ok=True)
+    folder = build(bundle, dumps)
+    base_v, new_v = version_of(bundle), version_of(bundle / folder)
+    wait_for = dj.wait_for
+    monkeypatch.setattr(dj, "wait_for", lambda condition, timeout, what: wait_for(condition, 1.0, what))
+    side = {"ndcg@10": 1.0, "p99_ms": None}
+    passed = {"live": side, "standby": side, "new_songs": {"lists_with_one": 0.0, "most_lists": 0}}
+    monkeypatch.setattr(dj, "check_standby", lambda *args: (passed, []))
+
+    class StaysOnTheBase:  # loads the standby, never takes the flip
+        def health(self):
+            return {"status": "ok", "version": base_v, "switch": {"standby": {"version": new_v}}}
+    state = dj.read_state(bundle)
+    try:
+        with pytest.raises(dj.Stop, match="switched back .*waited 1 s for the flip"):
+            dj.switch_to(bundle, folder, StaysOnTheBase())
+        assert switch.read(path) == {"live": ".", "standby": None} and dj.read_state(bundle)["paused"]
+    finally:
+        path.unlink(missing_ok=True)
+        dj.write_state(bundle, state)
+
+
 def test_a_switch_checks_flips_watches_and_undoes(tiny, monkeypatch, tmp_path):
     """Through real shards and a real front desk: the update's checks pass, it goes live, then undo takes the
     base back and pauses the timer."""

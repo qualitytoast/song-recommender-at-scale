@@ -550,9 +550,9 @@ def switch_to(bundle, folder, desk, search=None, search_key=None, watch_s=WATCH_
         switch.finish(path)
         raise
     switch.flip(path)
-    report["flip_seen_s"] = round(wait_for(lambda: desk.health()["version"] == version, 120, "the flip"), 1)
-    log(f"live: {version} (watching {watch_s:.0f} s)")
-    try:
+    try:  # a flip the front desk never takes (a shard lost the version since the checks) is switched back too
+        report["flip_seen_s"] = round(wait_for(lambda: desk.health()["version"] == version, 120, "the flip"), 1)
+        log(f"live: {version} (watching {watch_s:.0f} s)")
         report["watch"] = watch(desk, version, cases, watch_s)
     except Stop as e:
         switch.flip(path)
