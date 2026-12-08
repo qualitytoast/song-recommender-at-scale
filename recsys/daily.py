@@ -405,9 +405,10 @@ def apply_dump(served, update, seen, ext, window, name, min_users=MIN_USERS, max
     sid = [ext.spotify_tracks[spotify[c]] if spotify[c] >= 0 else "" for c in out_codes]
     free = np.array([not s or s not in served.spotify for s in sid], dtype=bool)
     ok = np.flatnonzero((listeners >= min_users) & known_artist & free)
-    ok = sorted(ok, key=lambda i: (-listeners[i], rows[out_codes[i]][0]))[:max_new]
     joined = []
-    for i in ok:
+    for i in sorted(ok, key=lambda i: (-listeners[i], rows[out_codes[i]][0])):  # most listeners first
+        if len(joined) == max_new:  # counted after the skips below, so a busy day still adds max_new
+            break
         c = out_codes[i]
         if sid[i] and sid[i] in served.spotify:  # two of today's songs with the same Spotify track: the first wins
             continue
