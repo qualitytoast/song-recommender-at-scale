@@ -33,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
+from recsys.bundle import version_of
 from recsys.tally import Tally
 
 SETTINGS = {
@@ -91,7 +92,7 @@ def build_index(bundle, url, key=None, drop_others=False, report=print):
     """Index the bundle's songs as songs-<version> (replacing an index of that name); with drop_others, delete
     every other songs-* index. Returns the index name."""
     url = url.rstrip("/")
-    version = json.loads((Path(bundle) / "manifest.json").read_text())["version"]
+    version = version_of(bundle)
     name, began = index_name(version), time.perf_counter()
     existing = {i["uid"] for i in call("GET", f"{url}/indexes?limit=1000", key=key)["results"]}
     if name in existing:

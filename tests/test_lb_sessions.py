@@ -1,8 +1,7 @@
 import numpy as np
 import pytest
 
-from recsys.lb_sessions import (by_user_and_time, most_recent, rank_from_end, session_starts, sessions,
-                                 users_per_song)
+from recsys.lb_sessions import by_user_and_time, rank_from_end, session_starts, sessions, users_per_song
 
 
 def test_by_user_and_time_sorts_and_compacts_users():
@@ -39,12 +38,6 @@ def test_a_session_too_short_after_dropping_repeats_is_dropped():
     songs = np.array([1, 1, 2, 2, 3])   # 3 different songs in a row: below 4
     kept, _ = sessions(users, seconds, songs)
     assert not kept.any()
-
-
-def test_most_recent_keeps_each_users_last_k():
-    users = np.array([0, 0, 0, 0, 1, 1, 2])
-    assert list(most_recent(users, 2)) == [False, False, True, True, True, True, True]
-    assert most_recent(users, 10).all()
 
 
 def test_users_per_song_counts_distinct_users():

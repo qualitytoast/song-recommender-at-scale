@@ -69,17 +69,10 @@ def sessions(users, seconds, songs, gap=SESSION_GAP, min_len=MIN_SESSION):
     return kept, session
 
 
-def most_recent(users, k):
-    """True for each user's k most recent listens (listens sorted by user, then time)."""
-    first = np.flatnonzero(user_starts_from(users))
-    ends = np.append(first[1:], len(users))       # one past each user's last listen
-    end_of = np.repeat(ends, np.diff(np.append(first, len(users))))
-    return (end_of - np.arange(len(users))) <= k
-
-
 def rank_from_end(users):
-    """0 for each user's most recent listen, 1 for the one before, ... (listens sorted by user, then time).
-    Computed in int32 (fewer than 2^31 listens), in place."""
+    """0 for each user's most recent listen, 1 for the one before, ... (listens sorted by user, then time), so a
+    user's k most recent listens are those with rank < k (lb_store's per-user cap). Computed in int32 (fewer than
+    2^31 listens), in place."""
     first = np.flatnonzero(user_starts_from(users))
     ends = np.append(first[1:], len(users)).astype(np.int32)
     rank = np.repeat(ends, np.diff(np.append(first, len(users))))   # one past the user's last listen

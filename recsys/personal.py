@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from recsys.bundle import version_of
 from recsys.lb_sessions import sessions
 from recsys.listenbrainz import song_key
 
@@ -96,7 +97,7 @@ def listening_sessions(plays):
 
 def build_plays(export, bundle, out):
     """Read, match and sessionize; write <out>/<bundle version>/plays.npz; return the totals."""
-    version = json.loads((Path(bundle) / "manifest.json").read_text())["version"]
+    version = version_of(bundle)
     plays = read_export(export)
     ids, how = match(plays, *catalog_lookup(bundle))
     listened, kept, session = listening_sessions(plays)
@@ -123,8 +124,7 @@ def day(seconds):
 
 def load_plays(folder, bundle):
     """build_plays' arrays for this bundle (a dict)."""
-    version = json.loads((Path(bundle) / "manifest.json").read_text())["version"]
-    with np.load(Path(folder) / version / "plays.npz") as f:
+    with np.load(Path(folder) / version_of(bundle) / "plays.npz") as f:
         return {k: f[k] for k in f.files}
 
 
@@ -184,7 +184,7 @@ def build_profile(plays, bundle, until, key, device="cpu", half_life=HALF_LIFE_D
     from recsys.taste import make_profile
 
     bundle = Path(bundle)
-    version = json.loads((bundle / "manifest.json").read_text())["version"]
+    version = version_of(bundle)
     songs = len(json.loads((bundle / "songs.json").read_text())["uris"])
     song_artist = np.load(bundle / "song_artist.npy")
     weight = 0.5 ** ((until - plays["seconds"]) / (half_life * DAY))

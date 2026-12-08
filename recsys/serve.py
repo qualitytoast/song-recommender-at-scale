@@ -56,7 +56,8 @@ from pydantic import BaseModel, Field
 
 from recsys import switch
 from recsys.admission import Admission, Overloaded
-from recsys.recommender import TOP, NoKnownSongs, Recommender, ShardsUnavailable, version_of
+from recsys.bundle import version_of
+from recsys.recommender import TOP, NoKnownSongs, Recommender, ShardsUnavailable
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 

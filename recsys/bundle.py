@@ -5,6 +5,7 @@ recsys/export.py writes bundles with them; recsys/daily.py writes updates of a b
 import hashlib
 import json
 import unicodedata
+from pathlib import Path
 
 import numpy as np
 
@@ -25,6 +26,11 @@ def write_manifest(folder):
     version = hashlib.sha256("".join(f"{n} {f['sha256']}\n" for n, f in files.items()).encode()).hexdigest()[:12]
     (folder / "manifest.json").write_text(json.dumps({"version": version, "files": files}, indent=2))
     return version
+
+
+def version_of(folder):
+    """The version of a bundle, or of an update of one, from its manifest.json."""
+    return json.loads((Path(folder) / "manifest.json").read_text())["version"]
 
 
 def name_key(text):

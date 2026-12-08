@@ -63,11 +63,12 @@ from pathlib import Path
 import numpy as np
 
 from recsys import switch
+from recsys.bundle import version_of
 from recsys.daily import (DAY, MAX_NEW, MIN_USERS, LeanServed, Seen, Update, apply_dump, chain, fresh_extract,
                           lean_files, read_window, standins)
 from recsys.pair_table import AB, PairTable
 from recsys.shard_slices import PER_SONG
-from recsys.updates import added_songs, slice_count, version_of, write_update
+from recsys.updates import added_songs, slice_count, write_update
 
 DUMPS = "https://data.metabrainz.org/pub/musicbrainz/listenbrainz/incremental/"
 DUMP_NAME = re.compile(r"listenbrainz-dump-(\d+)-(\d{8})-(\d{6})-incremental")
@@ -440,7 +441,8 @@ def ndcg10(top, target):
 
 
 def check_standby(desk, cases, version, new_uris, warm=20):
-    """Live and standby answer every case (live first, so both are computed or both cached): (report, problems)."""
+    """Live and standby answer every case, each answer computed (FrontDesk asks with X-Recsys-Fresh), so every one is
+    timed: (report, problems)."""
     def answers(standby):
         for case in cases[:warm]:  # a version's first answers pay one-off costs
             desk.recommend(case["songs"], standby)
@@ -450,7 +452,7 @@ def check_standby(desk, cases, version, new_uris, warm=20):
         got = answers(standby)
         ok = [b for code, b, _ in got if code == 200 and b is not None]
         tops = [[r["uri"] for r in b["recommendations"]] if code == 200 and b else [] for code, b, _ in got]
-        computed = [ms for code, b, ms in got if code == 200 and b and not b["cached"]]  # a cached one isn't timed
+        computed = [ms for code, b, ms in got if code == 200 and b]
         out[side] = {"failed": len(got) - len(ok), "partial": sum(b["partial"] for b in ok),
                      "versions": sorted({b["version"] for b in ok}),
                      "ndcg@10": float(np.mean([ndcg10(top, c["target"]) for top, c in zip(tops, cases)])),
@@ -550,9 +552,9 @@ def switch_to(bundle, folder, desk, search=None, search_key=None, watch_s=WATCH_
         switch.finish(path)
         raise
     switch.flip(path)
-    report["flip_seen_s"] = round(wait_for(lambda: desk.health()["version"] == version, 120, "the flip"), 1)
-    log(f"live: {version} (watching {watch_s:.0f} s)")
-    try:
+    try:  # a flip the front desk never takes (a shard lost the version since the checks) is switched back too
+        report["flip_seen_s"] = round(wait_for(lambda: desk.health()["version"] == version, 120, "the flip"), 1)
+        log(f"live: {version} (watching {watch_s:.0f} s)")
         report["watch"] = watch(desk, version, cases, watch_s)
     except Stop as e:
         switch.flip(path)
@@ -585,7 +587,8 @@ def prune(bundle, keep=KEEP_UPDATES, keep_extracts=KEEP_EXTRACTS):
         if rel not in kept and folder.is_dir():
             shutil.rmtree(folder)
             log(f"deleted {rel}")
-    extracts = sorted(p for p in (daily_dir(bundle) / "extracts").glob("listenbrainz-dump-*")) \
+    dump_number = lambda p: int(p.name.split("-")[2])  # "listenbrainz-dump-<n>-...": as text, 10000 < 9999
+    extracts = sorted((daily_dir(bundle) / "extracts").glob("listenbrainz-dump-*"), key=dump_number) \
         if (daily_dir(bundle) / "extracts").exists() else []
     for folder in extracts[:-keep_extracts] if keep_extracts else extracts:
         shutil.rmtree(folder)

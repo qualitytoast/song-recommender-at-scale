@@ -13,9 +13,9 @@ import pytest
 
 from recsys import daily_job as dj
 from recsys import switch
+from recsys.bundle import version_of
 from recsys.daily import lean_files
 from recsys.listenbrainz import song_key
-from recsys.updates import version_of
 from serving_helpers import ROOT, free_ports, shard_servers, slices, write_tiny_bundle
 from tests.test_listenbrainz import dump_bytes, listen_line
 
@@ -227,13 +227,13 @@ def test_pruning_keeps_the_live_ones_last_three_and_the_standby(tmp_path):
         (bundle / "updates" / n).mkdir(parents=True)
         (bundle / "updates" / n / "update.json").write_text(json.dumps({"parent_folder": parents[n]}))
     (bundle / "daily" / "extracts").mkdir(parents=True)
-    for k in range(6):
-        (bundle / "daily" / "extracts" / f"listenbrainz-dump-{k:04d}").mkdir()
+    for k in range(9996, 10002):  # the newest by number, not as text ("10000" sorts before "9996" as text)
+        (bundle / "daily" / "extracts" / f"listenbrainz-dump-{k}-20261102-000002-incremental").mkdir()
     switch.write(bundle / "switch.json", "updates/u5", "updates/other")
     dj.prune(bundle)
     assert sorted(p.name for p in (bundle / "updates").iterdir()) == ["other", "u3", "u4", "u5"]
     assert sorted(p.name for p in (bundle / "daily" / "extracts").iterdir()) == \
-        [f"listenbrainz-dump-{k:04d}" for k in range(2, 6)]
+        sorted(f"listenbrainz-dump-{k}-20261102-000002-incremental" for k in range(9998, 10002))
 
 
 def test_a_switch_that_gives_up_before_the_flip_lets_the_standby_go(tiny, monkeypatch):
@@ -262,6 +262,33 @@ def test_a_switch_that_gives_up_before_the_flip_lets_the_standby_go(tiny, monkey
         out = subprocess.run([sys.executable, "-m", "recsys.daily_job", "finish", "--bundle", str(bundle)], cwd=ROOT,
                              capture_output=True, text=True)
         assert out.returncode == 0 and switch.read(path) == {"live": folder, "standby": None}, out.stdout + out.stderr
+    finally:
+        path.unlink(missing_ok=True)
+        dj.write_state(bundle, state)
+
+
+def test_a_flip_the_front_desk_never_takes_is_switched_back_and_paused(tiny, monkeypatch):
+    """The standby passes its checks, but the front desk never switches to it (as when a shard lost it since): the
+    job must flip back, let it go and pause, not stop with the file naming it live and every later build refused."""
+    bundle, dumps, _ = tiny
+    path = bundle / "switch.json"
+    path.unlink(missing_ok=True)
+    folder = build(bundle, dumps)
+    base_v, new_v = version_of(bundle), version_of(bundle / folder)
+    wait_for = dj.wait_for
+    monkeypatch.setattr(dj, "wait_for", lambda condition, timeout, what: wait_for(condition, 1.0, what))
+    side = {"ndcg@10": 1.0, "p99_ms": None}
+    passed = {"live": side, "standby": side, "new_songs": {"lists_with_one": 0.0, "most_lists": 0}}
+    monkeypatch.setattr(dj, "check_standby", lambda *args: (passed, []))
+
+    class StaysOnTheBase:  # loads the standby, never takes the flip
+        def health(self):
+            return {"status": "ok", "version": base_v, "switch": {"standby": {"version": new_v}}}
+    state = dj.read_state(bundle)
+    try:
+        with pytest.raises(dj.Stop, match="switched back .*waited 1 s for the flip"):
+            dj.switch_to(bundle, folder, StaysOnTheBase())
+        assert switch.read(path) == {"live": ".", "standby": None} and dj.read_state(bundle)["paused"]
     finally:
         path.unlink(missing_ok=True)
         dj.write_state(bundle, state)

@@ -6,10 +6,10 @@ import json
 import numpy as np
 import pytest
 
-from recsys.daily import (AB, DAY, NewSong, Seen, Served, Update, apply_dump, catalog_sessions, chain,
-                          fresh_extract, involving_new, standins, with_pairs)
+from recsys.daily import (DAY, NewSong, Seen, Served, Update, apply_dump, catalog_sessions, chain, fresh_extract,
+                          involving_new, standins)
 from recsys.listenbrainz import dump_window, song_key
-from recsys.pair_table import pair_counts
+from recsys.pair_table import AB, pair_counts, with_pairs
 from tests.test_listenbrainz import dump_bytes, listen_line
 
 END = calendar.timegm((2026, 11, 2, 0, 0, 0))
@@ -103,11 +103,10 @@ SESSIONS = {1: [A(1), A(2), A(9), B(4), B(5), A(10), ALIAS, Z1],
             5: [B11, A(1), A(2), A(3)]}
 
 
-@pytest.fixture
-def day(tmp_path):
-    """A tiny bundle and one dump of five listeners' sessions, plus an old (imported) listen."""
+def day_dump(tmp_path, sessions):
+    """A tiny bundle and one dump of each listener's session ({user: songs}), plus an old (imported) listen."""
     served = write_tiny_bundle(tmp_path / "bundle")
-    listens = [listen_line(user=u, ts=END - DAY + u * 3600 + i * 120, **s) for u, songs in SESSIONS.items()
+    listens = [listen_line(user=u, ts=END - DAY + u * 3600 + i * 120, **s) for u, songs in sessions.items()
                for i, s in enumerate(songs)]
     listens.append(listen_line(user=6, ts=END - 40 * DAY, **A(9)))
     data = dump_bytes({"d/START_TIMESTAMP": b"2026-11-01 00:00:03+00:00", "d/END_TIMESTAMP": b"2026-11-02 00:00:00+00:00",
@@ -117,6 +116,11 @@ def day(tmp_path):
     (tmp_path / "dump.tar.zst.sha256").write_text(hashlib.sha256(data).hexdigest())
     ext, window = fresh_extract(dump, tmp_path / "extract", workers=1)
     return served, ext, window
+
+
+@pytest.fixture
+def day(tmp_path):
+    return day_dump(tmp_path, SESSIONS)
 
 
 def test_new_songs_join_by_the_rules(day):
@@ -134,6 +138,16 @@ def test_new_songs_join_by_the_rules(day):
     capped = write_tiny_bundle(ext.folder.parent / "bundle2")
     apply_dump(capped, Update(), Seen(), ext, window, "d", max_new=1)
     assert [s.key for s in capped.added] == ["artist b|song 11"]
+
+
+def test_a_song_skipped_as_another_ones_spotify_track_leaves_room_for_the_next(tmp_path):
+    # B12 is B11's Spotify track under another title: both have 4 listeners, B11 comes first (by key) and B12 is
+    # skipped; the cap of 2 then still lets A9 (3 listeners) in
+    b12 = B(12, spotify_id=f"https://open.spotify.com/track/{B11_SPOTIFY}")
+    sessions = {u: [A(1), A(2), A(9) if u < 4 else A(3), B11, b12] for u in range(1, 5)}
+    served, ext, window = day_dump(tmp_path, sessions)
+    report = apply_dump(served, Update(), Seen(), ext, window, "d", max_new=2)
+    assert [s.key for s in served.added] == ["artist b|song 11", "artist a|song 9"] and report["new_songs"] == 2
 
 
 def test_listens_and_pairs_come_from_the_catalog_songs_sessions(day):
