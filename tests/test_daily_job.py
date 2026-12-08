@@ -227,13 +227,13 @@ def test_pruning_keeps_the_live_ones_last_three_and_the_standby(tmp_path):
         (bundle / "updates" / n).mkdir(parents=True)
         (bundle / "updates" / n / "update.json").write_text(json.dumps({"parent_folder": parents[n]}))
     (bundle / "daily" / "extracts").mkdir(parents=True)
-    for k in range(6):
-        (bundle / "daily" / "extracts" / f"listenbrainz-dump-{k:04d}").mkdir()
+    for k in range(9996, 10002):  # the newest by number, not as text ("10000" sorts before "9996" as text)
+        (bundle / "daily" / "extracts" / f"listenbrainz-dump-{k}-20261102-000002-incremental").mkdir()
     switch.write(bundle / "switch.json", "updates/u5", "updates/other")
     dj.prune(bundle)
     assert sorted(p.name for p in (bundle / "updates").iterdir()) == ["other", "u3", "u4", "u5"]
     assert sorted(p.name for p in (bundle / "daily" / "extracts").iterdir()) == \
-        [f"listenbrainz-dump-{k:04d}" for k in range(2, 6)]
+        sorted(f"listenbrainz-dump-{k}-20261102-000002-incremental" for k in range(9998, 10002))
 
 
 def test_a_switch_that_gives_up_before_the_flip_lets_the_standby_go(tiny, monkeypatch):

@@ -587,7 +587,8 @@ def prune(bundle, keep=KEEP_UPDATES, keep_extracts=KEEP_EXTRACTS):
         if rel not in kept and folder.is_dir():
             shutil.rmtree(folder)
             log(f"deleted {rel}")
-    extracts = sorted(p for p in (daily_dir(bundle) / "extracts").glob("listenbrainz-dump-*")) \
+    dump_number = lambda p: int(p.name.split("-")[2])  # "listenbrainz-dump-<n>-...": as text, 10000 < 9999
+    extracts = sorted((daily_dir(bundle) / "extracts").glob("listenbrainz-dump-*"), key=dump_number) \
         if (daily_dir(bundle) / "extracts").exists() else []
     for folder in extracts[:-keep_extracts] if keep_extracts else extracts:
         shutil.rmtree(folder)
